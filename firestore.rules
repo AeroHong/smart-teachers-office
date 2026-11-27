@@ -1879,23 +1879,62 @@ service cloud.firestore {
           allow delete: if examGoneByAdmin(schoolId, examId);
         }
 
-        // ExamCore 대기실 QR 출석(2026-11) — 학생이 대기실 QR을 학교 계정으로 찍어 남긴다.
-        // 문서 ID = 시간대(날짜_교시_학년) + '_' + 본인 uid → 학생 한 명이 시간대마다 한 건만, 남의 이름으로는 못 쓴다.
-        // 학생은 만들기·자기 것 읽기만(고치기 없음), 교사는 읽기, 고사 담당은 지우기(마감 전까지).
-        match /waitingCheckins/{docId} {
-          allow read: if isSuperAdmin() || isTeacher(schoolId) ||
-            (isStudent(schoolId) && resource.data.uid == request.auth.uid);
-          allow create: if isStudent(schoolId) && examOpen(schoolId, examId) &&
-            request.resource.data.keys().hasOnly(['slot', 'room', 'uid', 'email', 'name', 'at']) &&
-            request.resource.data.uid == request.auth.uid &&
-            request.resource.data.email == request.auth.token.email &&
-            request.resource.data.slot is string && request.resource.data.slot.size() <= 30 &&
-            request.resource.data.room is string && request.resource.data.room.size() <= 40 &&
-            request.resource.data.name is string && request.resource.data.name.size() <= 40 &&
-            request.resource.data.at == request.time &&
-            docId == request.resource.data.slot + '_' + request.auth.uid;
-          allow update: if false;
-          allow delete: if (hasHubRole(schoolId, 'exam') && examOpen(schoolId, examId)) || examGoneByAdmin(schoolId, examId);
+        // ExamCore 대기실 출석 대시보드(2026-11) — 대기실 감독이 로그인 없는 태블릿으로 연다.
+        // 열쇠는 문서 ID다: 대시보드 코드(token, 32자 무작위)를 아는 기기만 그 대시보드(명단)를 읽고 수동 출석을 쓴다.
+        // 학생은 대시보드 코드를 모른다 — 학생용 QR에는 따로 만든 학생용 코드(waitingCodes, 20자)만 들어간다.
+        // 유효 기간(expiresAt, 고사 마지막 날)이 지나거나 고사 담당이 지우면 열리지 않는다. 목록 조회는 교사만.
+        match /waitingBoards/{token} {
+          allow get: if isSuperAdmin() || isTeacher(schoolId) ||
+            (token.size() >= 32 && request.time < resource.data.expiresAt);
+          allow list: if isSuperAdmin() || isTeacher(schoolId);
+          allow create, update: if hasHubRole(schoolId, 'exam') && examOpen(schoolId, examId) && token.size() >= 32 &&
+            request.resource.data.keys().hasOnly(['room', 'dateStr', 'code', 'examName', 'sessions', 'expiresAt', 'updatedAt', 'updatedBy']) &&
+            request.resource.data.code is string && request.resource.data.code.size() >= 20 &&
+            request.resource.data.expiresAt is timestamp &&
+            request.resource.data.expiresAt < request.time + duration.value(120, 'd');
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+
+          function boardOk() {
+            return request.time < get(/databases/$(database)/documents/schools/$(schoolId)/exams/$(examId)/waitingBoards/$(token)).data.expiresAt;
+          }
+          // 수동 출석(태블릿) — { present, at }. 교사도 고칠 수 있다
+          match /marks/{markId} {
+            allow read: if isSuperAdmin() || isTeacher(schoolId) || boardOk();
+            allow create, update: if (isTeacher(schoolId) || boardOk()) && markId.size() <= 120 &&
+              request.resource.data.keys().hasOnly(['present', 'at']) &&
+              request.resource.data.present is bool && request.resource.data.at == request.time;
+            allow delete: if isTeacher(schoolId) || boardOk();
+          }
+        }
+
+        // 학생용 코드(대기실·날짜·유효 기간, 개인정보 없음) — 학생 출석 화면이 대기실 이름을 읽는다
+        match /waitingCodes/{code} {
+          allow get: if isSuperAdmin() || isTeacher(schoolId) ||
+            (code.size() >= 20 && request.time < resource.data.expiresAt);
+          allow list: if isSuperAdmin() || isTeacher(schoolId);
+          allow create, update: if hasHubRole(schoolId, 'exam') && examOpen(schoolId, examId) && code.size() >= 20 &&
+            request.resource.data.keys().hasOnly(['room', 'dateStr', 'expiresAt']) &&
+            request.resource.data.expiresAt is timestamp &&
+            request.resource.data.expiresAt < request.time + duration.value(120, 'd');
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+
+          function codeOk() {
+            return request.time < get(/databases/$(database)/documents/schools/$(schoolId)/exams/$(examId)/waitingCodes/$(code)).data.expiresAt;
+          }
+          // 학생 출석 — 문서 ID = 세션(날짜_HHMM) + '_' + 본인 uid → 세션마다 한 건, 남의 이름으로 못 쓴다.
+          // 대시보드(학생용 코드를 안다)가 로그인 없이 읽는다 — 그래서 이름 없이 이메일·시각만 담는다.
+          match /checkins/{id} {
+            allow read: if isSuperAdmin() || isTeacher(schoolId) || codeOk();
+            allow create: if isStudent(schoolId) && examOpen(schoolId, examId) && codeOk() &&
+              request.resource.data.keys().hasOnly(['slot', 'uid', 'email', 'at']) &&
+              request.resource.data.uid == request.auth.uid &&
+              request.resource.data.email == request.auth.token.email &&
+              request.resource.data.slot is string && request.resource.data.slot.size() <= 20 &&
+              request.resource.data.at == request.time &&
+              id == request.resource.data.slot + '_' + request.auth.uid;
+            allow update: if false;
+            allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+          }
         }
 
         // 결시 — 문서 ID는 examAbsenceId(workspaceUserId, subjectCode).

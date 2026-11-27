@@ -1987,56 +1987,87 @@ test('규정집 외부 공개 사본: 누구나 읽고, 그 학교 관리자만 
 })
 
 
-// ── ExamCore(2026-11): 대기실 QR 출석 ─────────────────────────────
-// ST·ST2: 학생(같은 학교) / OST: 다른 학교 학생 / C: 고사 담당 / B: 일반 교사
+// ── ExamCore(2026-11): 대기실 출석 대시보드 ───────────────────────────
+// 태블릿(로그인 없음)은 대시보드 코드(TOKEN)로, 학생은 학생용 코드(CODE)로. C: 고사 담당 / B: 일반 교사
 const ST = 'student-1'
 const ST2 = 'student-2'
 const OST = 'student-other'
-const SLOT = '2026-12-14_2_2'
-const checkin = (db, uid = ST, id = `${SLOT}_${uid}`) => doc(db, ...path('exams', 'e1', 'waitingCheckins', id))
+const TOKEN = 'T'.repeat(32)
+const CODE = 'C'.repeat(20)
+const SESSION = '2026-12-14_0930'
+const anon = () => env.unauthenticatedContext().firestore()
+const board = (db, t = TOKEN) => doc(db, ...path('exams', 'e1', 'waitingBoards', t))
+const mark = (db, t = TOKEN, id = `${SESSION}_k1`) => doc(db, ...path('exams', 'e1', 'waitingBoards', t, 'marks', id))
+const codeDoc = (db, c = CODE) => doc(db, ...path('exams', 'e1', 'waitingCodes', c))
+const checkin = (db, uid = ST, id = `${SESSION}_${uid}`, c = CODE) => doc(db, ...path('exams', 'e1', 'waitingCodes', c, 'checkins', id))
 const asStudent = (uid = ST, email = `${uid}@s.test`) => as(uid, { email })
-const checkinData = (uid = ST, over = {}) => ({ slot: SLOT, room: '멀티미디어실', uid, email: `${uid}@s.test`, name: '학생', at: serverTimestamp(), ...over })
+const checkinData = (uid = ST, over = {}) => ({ slot: SESSION, uid, email: `${uid}@s.test`, at: serverTimestamp(), ...over })
+const later = () => new Date(Date.now() + 86400000)
+const boardData = (over = {}) => ({ room: '멀티미디어실', dateStr: '2026-12-14', code: CODE, examName: '기말', sessions: [{ id: SESSION, students: [{ key: 'k1', name: '가' }] }], expiresAt: later(), ...over })
 
-async function seedCheckin() {
+async function seedBoard({ expired = false } = {}) {
   await seedExamCore()
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore()
     await setDoc(doc(db, 'users', ST), { role: 'student', schoolId: SCHOOL, studentId: '20204' })
     await setDoc(doc(db, 'users', ST2), { role: 'student', schoolId: SCHOOL, studentId: '20205' })
     await setDoc(doc(db, 'users', OST), { role: 'student', schoolId: OTHER_SCHOOL, studentId: '20204' })
+    const expiresAt = expired ? new Date(Date.now() - 1000) : later()
+    await setDoc(board(db), boardData({ expiresAt }))
+    await setDoc(codeDoc(db), { room: '멀티미디어실', dateStr: '2026-12-14', expiresAt })
   })
 }
 
-test('[대기실 출석] 학생은 자기 출석을 한 건 만들고, 다시 찍어도 고치지 못한다', async () => {
-  await seedCheckin()
-  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
-  await assertFails(setDoc(checkin(asStudent()), checkinData(ST, { room: '도서실' })))
-  await assertSucceeds(getDoc(checkin(asStudent())))
+test('[출석 대시보드] 대시보드 코드를 아는 태블릿은 로그인 없이 명단을 읽고 수동 출석을 쓴다', async () => {
+  await seedBoard()
+  await assertSucceeds(getDoc(board(anon())))
+  await assertSucceeds(setDoc(mark(anon()), { present: true, at: serverTimestamp() }))
+  await assertSucceeds(getDocs(collection(anon(), ...path('exams', 'e1', 'waitingBoards', TOKEN, 'marks'))))
+  await assertSucceeds(deleteDoc(mark(anon())))
+  await assertFails(setDoc(mark(anon()), { present: true, at: serverTimestamp(), who: 'x' }))
 })
 
-test('[대기실 출석] 남의 이름(uid·문서 ID)·다른 이메일·다른 학교로는 못 쓴다', async () => {
-  await seedCheckin()
+test('[출석 대시보드] 코드를 모르면 못 연다 — 목록 조회·없는 코드·짧은 코드 모두 막힘', async () => {
+  await seedBoard()
+  await assertFails(getDocs(collection(anon(), ...path('exams', 'e1', 'waitingBoards'))))
+  await assertFails(getDoc(board(anon(), 'X'.repeat(32))))
+  await assertFails(getDocs(collection(anon(), ...path('exams', 'e1', 'waitingCodes'))))
+  await assertFails(setDoc(mark(anon(), 'X'.repeat(32)), { present: true, at: serverTimestamp() }))
+  await assertFails(setDoc(board(anon(), 'Y'.repeat(32)), boardData()))
+  await assertFails(updateDoc(board(anon()), { room: 'x' }))
+})
+
+test('[출석 대시보드] 기간이 지나면 태블릿도 학생도 막힌다', async () => {
+  await seedBoard({ expired: true })
+  await assertFails(getDoc(board(anon())))
+  await assertFails(setDoc(mark(anon()), { present: true, at: serverTimestamp() }))
+  await assertFails(setDoc(checkin(asStudent()), checkinData()))
+  await assertSucceeds(getDoc(board(as(B)))) // 교사는 계속 본다
+})
+
+test('[출석 대시보드] 학생은 자기 출석을 세션마다 한 건 — 고치기·남의 이름·다른 이메일·다른 학교 막힘', async () => {
+  await seedBoard()
+  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
+  await assertFails(setDoc(checkin(asStudent()), checkinData(ST, { slot: SESSION })))
   await assertFails(setDoc(checkin(asStudent(), ST2), checkinData(ST2)))
-  await assertFails(setDoc(checkin(asStudent(), ST, `${SLOT}_${ST2}`), checkinData(ST)))
-  await assertFails(setDoc(checkin(asStudent()), checkinData(ST, { email: 'other@s.test' })))
+  await assertFails(setDoc(checkin(asStudent(), ST, `${SESSION}_${ST2}`), checkinData(ST)))
+  await assertFails(setDoc(checkin(asStudent(ST2), ST2), checkinData(ST2, { email: 'other@s.test' })))
   await assertFails(setDoc(checkin(asStudent(OST), OST), checkinData(OST)))
-  await assertFails(setDoc(checkin(asStudent()), { ...checkinData(), extra: 1 }))
+  await assertFails(setDoc(checkin(asStudent(ST2), ST2, `${SESSION}_${ST2}`, 'Z'.repeat(20)), checkinData(ST2)))
+  // 태블릿은 학생용 코드로 출석을 읽는다(로그인 없음), 학생은 대시보드를 못 연다(코드가 다르다)
+  await assertSucceeds(getDocs(collection(anon(), ...path('exams', 'e1', 'waitingCodes', CODE, 'checkins'))))
+  await assertSucceeds(getDoc(codeDoc(anon())))
+  await assertFails(getDoc(board(asStudent(), 'Q'.repeat(32))))
 })
 
-test('[대기실 출석] 교사는 못 만들고 읽기만, 다른 학생 것은 학생이 못 읽는다', async () => {
-  await seedCheckin()
-  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
-  await assertFails(setDoc(checkin(as(B, { email: `${B}@s.test` }), B), checkinData(B)))
-  await assertSucceeds(getDoc(checkin(as(B))))
-  await assertSucceeds(getDocs(collection(as(B), ...path('exams', 'e1', 'waitingCheckins'))))
-  await assertFails(getDoc(checkin(asStudent(ST2))))
-})
-
-test('[대기실 출석] 마감한 고사에는 못 남기고, 지우기는 고사 담당만', async () => {
-  await seedCheckin()
-  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
-  await assertFails(deleteDoc(checkin(as(B))))
-  await assertSucceeds(deleteDoc(checkin(as(C))))
-  await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), ...path('exams', 'e1')), { status: 'closed' }) })
-  await assertFails(setDoc(checkin(asStudent(ST2), ST2), checkinData(ST2)))
+test('[출석 대시보드] 만들기·지우기는 고사 담당만, 교사는 목록을 본다', async () => {
+  await seedBoard()
+  const T2 = 'U'.repeat(32)
+  await assertFails(setDoc(board(as(B), T2), boardData()))
+  await assertSucceeds(setDoc(board(as(C), T2), boardData()))
+  await assertFails(setDoc(board(as(C), 'V'.repeat(32)), boardData({ expiresAt: new Date(Date.now() + 200 * 86400000) })))
+  await assertSucceeds(getDocs(collection(as(B), ...path('exams', 'e1', 'waitingBoards'))))
+  await assertFails(deleteDoc(board(as(B))))
+  await assertSucceeds(deleteDoc(board(as(C))))
+  await assertFails(getDoc(board(anon()))) // 지우면 태블릿도 못 연다
 })
