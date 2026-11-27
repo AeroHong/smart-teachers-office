@@ -1879,6 +1879,25 @@ service cloud.firestore {
           allow delete: if examGoneByAdmin(schoolId, examId);
         }
 
+        // ExamCore 대기실 QR 출석(2026-11) — 학생이 대기실 QR을 학교 계정으로 찍어 남긴다.
+        // 문서 ID = 시간대(날짜_교시_학년) + '_' + 본인 uid → 학생 한 명이 시간대마다 한 건만, 남의 이름으로는 못 쓴다.
+        // 학생은 만들기·자기 것 읽기만(고치기 없음), 교사는 읽기, 고사 담당은 지우기(마감 전까지).
+        match /waitingCheckins/{docId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId) ||
+            (isStudent(schoolId) && resource.data.uid == request.auth.uid);
+          allow create: if isStudent(schoolId) && examOpen(schoolId, examId) &&
+            request.resource.data.keys().hasOnly(['slot', 'room', 'uid', 'email', 'name', 'at']) &&
+            request.resource.data.uid == request.auth.uid &&
+            request.resource.data.email == request.auth.token.email &&
+            request.resource.data.slot is string && request.resource.data.slot.size() <= 30 &&
+            request.resource.data.room is string && request.resource.data.room.size() <= 40 &&
+            request.resource.data.name is string && request.resource.data.name.size() <= 40 &&
+            request.resource.data.at == request.time &&
+            docId == request.resource.data.slot + '_' + request.auth.uid;
+          allow update: if false;
+          allow delete: if (hasHubRole(schoolId, 'exam') && examOpen(schoolId, examId)) || examGoneByAdmin(schoolId, examId);
+        }
+
         // 결시 — 문서 ID는 examAbsenceId(workspaceUserId, subjectCode).
         //  · 등록(create): 교사 누구나(감독교사가 고사실에서 체크). 삭제는 확정 전까지만
         //  · 담임: 자기 반 학생의 유형·사유·증빙만 고친다(필드 잠금, §5-5)

@@ -1986,3 +1986,57 @@ test('규정집 외부 공개 사본: 누구나 읽고, 그 학교 관리자만 
   await assertFails(setDoc(doc(anon, 'publicRegulationBooks', SCHOOL), { title: 'x' }))
 })
 
+
+// ── ExamCore(2026-11): 대기실 QR 출석 ─────────────────────────────
+// ST·ST2: 학생(같은 학교) / OST: 다른 학교 학생 / C: 고사 담당 / B: 일반 교사
+const ST = 'student-1'
+const ST2 = 'student-2'
+const OST = 'student-other'
+const SLOT = '2026-12-14_2_2'
+const checkin = (db, uid = ST, id = `${SLOT}_${uid}`) => doc(db, ...path('exams', 'e1', 'waitingCheckins', id))
+const asStudent = (uid = ST, email = `${uid}@s.test`) => as(uid, { email })
+const checkinData = (uid = ST, over = {}) => ({ slot: SLOT, room: '멀티미디어실', uid, email: `${uid}@s.test`, name: '학생', at: serverTimestamp(), ...over })
+
+async function seedCheckin() {
+  await seedExamCore()
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore()
+    await setDoc(doc(db, 'users', ST), { role: 'student', schoolId: SCHOOL, studentId: '20204' })
+    await setDoc(doc(db, 'users', ST2), { role: 'student', schoolId: SCHOOL, studentId: '20205' })
+    await setDoc(doc(db, 'users', OST), { role: 'student', schoolId: OTHER_SCHOOL, studentId: '20204' })
+  })
+}
+
+test('[대기실 출석] 학생은 자기 출석을 한 건 만들고, 다시 찍어도 고치지 못한다', async () => {
+  await seedCheckin()
+  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
+  await assertFails(setDoc(checkin(asStudent()), checkinData(ST, { room: '도서실' })))
+  await assertSucceeds(getDoc(checkin(asStudent())))
+})
+
+test('[대기실 출석] 남의 이름(uid·문서 ID)·다른 이메일·다른 학교로는 못 쓴다', async () => {
+  await seedCheckin()
+  await assertFails(setDoc(checkin(asStudent(), ST2), checkinData(ST2)))
+  await assertFails(setDoc(checkin(asStudent(), ST, `${SLOT}_${ST2}`), checkinData(ST)))
+  await assertFails(setDoc(checkin(asStudent()), checkinData(ST, { email: 'other@s.test' })))
+  await assertFails(setDoc(checkin(asStudent(OST), OST), checkinData(OST)))
+  await assertFails(setDoc(checkin(asStudent()), { ...checkinData(), extra: 1 }))
+})
+
+test('[대기실 출석] 교사는 못 만들고 읽기만, 다른 학생 것은 학생이 못 읽는다', async () => {
+  await seedCheckin()
+  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
+  await assertFails(setDoc(checkin(as(B, { email: `${B}@s.test` }), B), checkinData(B)))
+  await assertSucceeds(getDoc(checkin(as(B))))
+  await assertSucceeds(getDocs(collection(as(B), ...path('exams', 'e1', 'waitingCheckins'))))
+  await assertFails(getDoc(checkin(asStudent(ST2))))
+})
+
+test('[대기실 출석] 마감한 고사에는 못 남기고, 지우기는 고사 담당만', async () => {
+  await seedCheckin()
+  await assertSucceeds(setDoc(checkin(asStudent()), checkinData()))
+  await assertFails(deleteDoc(checkin(as(B))))
+  await assertSucceeds(deleteDoc(checkin(as(C))))
+  await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), ...path('exams', 'e1')), { status: 'closed' }) })
+  await assertFails(setDoc(checkin(asStudent(ST2), ST2), checkinData(ST2)))
+})
