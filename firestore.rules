@@ -1830,6 +1830,19 @@ service cloud.firestore {
           get(examDocPath(schoolId, examId)).data.get('revision', 0) + 1;
       }
 
+      // 시험장 무선 점검 태블릿 — 문서 ID = 기기 코드(32자 무작위). 고사 담당이 등록·끄기·배정 보내기.
+      // 태블릿(로그인 없음)은 자기 코드로 사용 중인 기기 문서만 읽는다(이름·내려온 배정). 목록은 교사만.
+      match /rfDevices/{key} {
+        allow get: if isSuperAdmin() || isTeacher(schoolId) ||
+          (key.size() >= 32 && resource.data.active == true);
+        allow list: if isSuperAdmin() || isTeacher(schoolId);
+        allow create, update: if hasHubRole(schoolId, 'exam') && key.size() >= 32 &&
+          request.resource.data.keys().hasOnly(['name', 'active', 'assign', 'assignAt', 'createdAt', 'createdBy']) &&
+          request.resource.data.name is string && request.resource.data.name.size() <= 40 &&
+          request.resource.data.active is bool;
+        allow delete: if hasHubRole(schoolId, 'exam');
+      }
+
       // 조회는 교사 전체(감독·담임이 명렬표와 결시를 본다), 편집은 고사 담당자.
       match /exams/{examId} {
         allow read: if isSuperAdmin() || isTeacher(schoolId);
@@ -1935,6 +1948,62 @@ service cloud.firestore {
             allow update: if false;
             allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
           }
+        }
+
+        // ── 시험장 무선 점검(wireless-search 태블릿, 2026-11) ──────────────────
+        // 태블릿은 로그인하지 않는다 — 기록에 든 기기 코드(rfDevices 문서 ID, 32자)가 사용 중이고
+        // 그 기기에 이 고사 배정이 내려가 있어야 쓸 수 있다. 읽기는 교사, 지우기는 고사 담당.
+        // Storage 규칙에서 Firestore를 읽지 못해(storage.rules 머리말) 관측값·사진도 Firestore에 둔다.
+        function rfDeviceOk(schoolId, examId, key) {
+          return key is string && key.size() >= 32 &&
+            get(/databases/$(database)/documents/schools/$(schoolId)/rfDevices/$(key)).data.active == true &&
+            get(/databases/$(database)/documents/schools/$(schoolId)/rfDevices/$(key)).data.assign.examId == examId;
+        }
+        // 점검 기록(검사 1회) — 재전송은 같은 기기만 덮어쓴다
+        match /rfRecords/{recordId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId);
+          allow create, update: if rfDeviceOk(schoolId, examId, request.resource.data.deviceKey) &&
+            (resource == null || resource.data.deviceKey == request.resource.data.deviceKey) &&
+            request.resource.data.keys().hasOnly(['recordId', 'deviceKey', 'deviceName', 'examId', 'examName', 'sessionKey', 'sessionLabel',
+              'date', 'floor', 'room', 'startedAt', 'endedAt', 'state', 'findings', 'note', 'summary', 'wifi', 'ble', 'hasPhoto',
+              'floorClosed', 'schemaVersion', 'uploadedAt']) &&
+            request.resource.data.recordId == recordId && request.resource.data.examId == examId &&
+            request.resource.data.schemaVersion == 2 && request.resource.data.uploadedAt == request.time &&
+            request.resource.data.state in ['complete', 'retry'];
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+        }
+        // 최초 수신 — 한 번만 만든다(서버 시각). 재전송해도 처음 받은 시각이 남는다
+        match /rfReceipts/{recordId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId);
+          allow create: if rfDeviceOk(schoolId, examId, request.resource.data.deviceKey) &&
+            request.resource.data.keys().hasOnly(['recordId', 'deviceKey', 'firstReceivedAt']) &&
+            request.resource.data.recordId == recordId && request.resource.data.firstReceivedAt == request.time;
+          allow update: if false;
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+        }
+        // 현장 사진(줄인 JPEG, base64) — 기록마다 한 장
+        match /rfPhotos/{recordId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId);
+          allow create, update: if rfDeviceOk(schoolId, examId, request.resource.data.deviceKey) &&
+            (resource == null || resource.data.deviceKey == request.resource.data.deviceKey) &&
+            request.resource.data.keys().hasOnly(['recordId', 'deviceKey', 'jpeg', 'uploadedAt']) &&
+            request.resource.data.recordId == recordId && request.resource.data.jpeg is string &&
+            request.resource.data.jpeg.size() <= 900000 && request.resource.data.uploadedAt == request.time;
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+        }
+        // 본부 처리(확인 완료·메모) — 태블릿 원본과 따로. 본부에 있는 교사 누구나
+        match /rfReviews/{recordId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId);
+          allow create, update: if isTeacher(schoolId) &&
+            request.resource.data.keys().hasOnly(['checked', 'memo', 'by', 'at']) &&
+            request.resource.data.checked is bool && request.resource.data.memo is string && request.resource.data.memo.size() <= 500 &&
+            request.resource.data.by.uid == request.auth.uid && request.resource.data.at == request.time;
+          allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
+        }
+        // 점검 배정 원본(rf/assign) — 고사 담당이 만든다(태블릿은 기기 문서에 복사된 배정을 읽는다)
+        match /rf/{docId} {
+          allow read: if isSuperAdmin() || isTeacher(schoolId);
+          allow write: if hasHubRole(schoolId, 'exam');
         }
 
         // 결시 — 문서 ID는 examAbsenceId(workspaceUserId, subjectCode).

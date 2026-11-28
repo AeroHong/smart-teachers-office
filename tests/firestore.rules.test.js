@@ -2071,3 +2071,76 @@ test('[출석 대시보드] 만들기·지우기는 고사 담당만, 교사는 
   await assertSucceeds(deleteDoc(board(as(C))))
   await assertFails(getDoc(board(anon()))) // 지우면 태블릿도 못 연다
 })
+
+// ── 시험장 무선 점검(2026-11): 기기 코드로 로그인 없이 전송 ─────────────────
+const DEV = 'D'.repeat(32)
+const DEV_OFF = 'E'.repeat(32)
+const DEV_OTHER = 'F'.repeat(32) // 다른 고사 배정
+const rfRecord = (over = {}) => ({
+  recordId: 'r1', deviceKey: DEV, deviceName: '무선신호탐지기1', examId: 'e1', examName: '기말', sessionKey: '2026-12-14|08:30', sessionLabel: '08:30~09:20',
+  date: '2026-12-14', floor: '2층', room: '2-1', startedAt: 1, endedAt: 2, state: 'complete', findings: [], note: '', summary: '',
+  wifi: [], ble: [], hasPhoto: false, floorClosed: false, schemaVersion: 2, uploadedAt: serverTimestamp(), ...over,
+})
+const rfDoc = (db, col, id = 'r1', exam = 'e1') => doc(db, ...path('exams', exam, col, id))
+
+async function seedRf() {
+  await seedExamCore()
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore()
+    await setDoc(doc(db, ...path('rfDevices', DEV)), { name: '무선신호탐지기1', active: true, assign: { examId: 'e1', sessions: [] } })
+    await setDoc(doc(db, ...path('rfDevices', DEV_OFF)), { name: '꺼진 기기', active: false, assign: { examId: 'e1', sessions: [] } })
+    await setDoc(doc(db, ...path('rfDevices', DEV_OTHER)), { name: '다른 고사', active: true, assign: { examId: 'e2', sessions: [] } })
+  })
+}
+
+test('[무선 점검] 사용 중인 기기는 로그인 없이 자기 문서(배정)를 읽고, 꺼진 기기·목록은 막힌다', async () => {
+  await seedRf()
+  await assertSucceeds(getDoc(doc(anon(), ...path('rfDevices', DEV))))
+  await assertFails(getDoc(doc(anon(), ...path('rfDevices', DEV_OFF))))
+  await assertFails(getDocs(collection(anon(), ...path('rfDevices'))))
+  await assertSucceeds(getDocs(collection(as(B), ...path('rfDevices'))))
+})
+
+test('[무선 점검] 기기 등록·끄기는 고사 담당만', async () => {
+  await seedRf()
+  const K = 'G'.repeat(32)
+  await assertFails(setDoc(doc(as(B), ...path('rfDevices', K)), { name: 'x', active: true }))
+  await assertFails(setDoc(doc(anon(), ...path('rfDevices', K)), { name: 'x', active: true }))
+  await assertSucceeds(setDoc(doc(as(C), ...path('rfDevices', K)), { name: '무선신호탐지기2', active: true }))
+  await assertSucceeds(updateDoc(doc(as(C), ...path('rfDevices', DEV)), { active: false }))
+  await assertFails(getDoc(doc(anon(), ...path('rfDevices', DEV))))
+})
+
+test('[무선 점검] 기기 코드로 기록·최초 수신·사진을 올린다 — 수신은 한 번만, 재전송은 같은 기기만', async () => {
+  await seedRf()
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord()))
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ hasPhoto: true }))) // 재전송
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfReceipts'), { recordId: 'r1', deviceKey: DEV, firstReceivedAt: serverTimestamp() }))
+  await assertFails(setDoc(rfDoc(anon(), 'rfReceipts'), { recordId: 'r1', deviceKey: DEV, firstReceivedAt: serverTimestamp() })) // 덮어쓰기 금지
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfPhotos'), { recordId: 'r1', deviceKey: DEV, jpeg: 'AAAA', uploadedAt: serverTimestamp() }))
+  await assertSucceeds(getDoc(rfDoc(as(B), 'rfRecords')))
+  await assertFails(getDoc(rfDoc(anon(), 'rfRecords'))) // 기기는 기록을 읽지 못한다
+})
+
+test('[무선 점검] 꺼진 기기·다른 고사 배정 기기·없는 코드·필드 위반은 막힌다', async () => {
+  await seedRf()
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ deviceKey: DEV_OFF })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ deviceKey: DEV_OTHER })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ deviceKey: 'H'.repeat(32) })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ extra: 1 })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ recordId: 'r2' })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ state: 'running' })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfPhotos'), { recordId: 'r1', deviceKey: DEV, jpeg: 'A'.repeat(900001), uploadedAt: serverTimestamp() }))
+})
+
+test('[무선 점검] 남의 기기 기록은 덮어쓰지 못하고, 본부 처리는 교사가 자기 이름으로', async () => {
+  await seedRf()
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), ...path('rfDevices', 'J'.repeat(32))), { name: '2번', active: true, assign: { examId: 'e1', sessions: [] } })
+  })
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord()))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ deviceKey: 'J'.repeat(32) })))
+  await assertSucceeds(setDoc(rfDoc(as(B), 'rfReviews'), { checked: true, memo: '연락함', by: { uid: B, name: 'B' }, at: serverTimestamp() }))
+  await assertFails(setDoc(rfDoc(as(B), 'rfReviews', 'r2'), { checked: true, memo: '', by: { uid: A, name: 'A' }, at: serverTimestamp() }))
+  await assertFails(setDoc(rfDoc(anon(), 'rfReviews', 'r3'), { checked: true, memo: '', by: { uid: 'x', name: '' }, at: serverTimestamp() }))
+})
