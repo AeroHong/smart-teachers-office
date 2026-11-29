@@ -1966,7 +1966,7 @@ service cloud.firestore {
             (resource == null || resource.data.deviceKey == request.resource.data.deviceKey) &&
             request.resource.data.keys().hasOnly(['recordId', 'deviceKey', 'deviceName', 'examId', 'examName', 'sessionKey', 'sessionLabel',
               'date', 'floor', 'room', 'startedAt', 'endedAt', 'state', 'findings', 'note', 'summary', 'wifi', 'ble', 'hasPhoto',
-              'floorClosed', 'schemaVersion', 'uploadedAt']) &&
+              'floorClosed', 'schemaVersion', 'uploadedAt', 'hasBaseline', 'baselineWifi', 'baselineAt']) &&
             request.resource.data.recordId == recordId && request.resource.data.examId == examId &&
             request.resource.data.schemaVersion == 2 && request.resource.data.uploadedAt == request.time &&
             request.resource.data.state in ['complete', 'retry'];

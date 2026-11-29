@@ -2115,6 +2115,9 @@ test('[무선 점검] 기기 코드로 기록·최초 수신·사진을 올린�
   await seedRf()
   await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord()))
   await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ hasPhoto: true }))) // 재전송
+  // 0.4.0 — 기준선 유무·비교한 기준선·기준선 수집 시각, SSID 든 관측값
+  await assertSucceeds(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ hasBaseline: true, baselineAt: 1, baselineWifi: [{ token: 't', rssi: -50, frequency: 2412, ssid: 'SCHOOL', width: 20, randomMac: false }], wifi: [{ token: 't', rssi: -45, frequency: 5765, ssid: 'iPhone', width: 40, randomMac: true }] })))
+  await assertFails(setDoc(rfDoc(anon(), 'rfRecords'), rfRecord({ secret: 1 }))) // 모르는 칸
   await assertSucceeds(setDoc(rfDoc(anon(), 'rfReceipts'), { recordId: 'r1', deviceKey: DEV, firstReceivedAt: serverTimestamp() }))
   await assertFails(setDoc(rfDoc(anon(), 'rfReceipts'), { recordId: 'r1', deviceKey: DEV, firstReceivedAt: serverTimestamp() })) // 덮어쓰기 금지
   await assertSucceeds(setDoc(rfDoc(anon(), 'rfPhotos'), { recordId: 'r1', deviceKey: DEV, jpeg: 'AAAA', uploadedAt: serverTimestamp() }))
