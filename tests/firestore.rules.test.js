@@ -2138,6 +2138,19 @@ test('[무선 점검] 꺼진 기기·다른 고사 배정 기기·없는 코드�
   await assertFails(setDoc(rfDoc(anon(), 'rfPhotos'), { recordId: 'r1', deviceKey: DEV, jpeg: 'A'.repeat(900001), uploadedAt: serverTimestamp() }))
 })
 
+test('[무선 점검] 점검 기록 지우기는 고사 담당만 — 기록·최초 수신·본부 처리·사진', async () => {
+  await seedRf()
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const f = ctx.firestore()
+    for (const col of ['rfRecords', 'rfReceipts', 'rfReviews', 'rfPhotos']) await setDoc(doc(f, ...path('exams', 'e1', col, 'r1')), { recordId: 'r1' })
+  })
+  for (const col of ['rfRecords', 'rfReceipts', 'rfReviews', 'rfPhotos']) {
+    await assertFails(deleteDoc(rfDoc(as(B), col)))
+    await assertFails(deleteDoc(rfDoc(anon(), col)))
+    await assertSucceeds(deleteDoc(rfDoc(as(C), col)))
+  }
+})
+
 test('[무선 점검] 남의 기기 기록은 덮어쓰지 못하고, 본부 처리는 교사가 자기 이름으로', async () => {
   await seedRf()
   await env.withSecurityRulesDisabled(async (ctx) => {
