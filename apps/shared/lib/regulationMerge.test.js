@@ -1,0 +1,97 @@
+/**
+ * 개정안 통째 고치기(고친 hwpx 올리기·글로 고치기) 짝짓기 검증.
+ *   node --test apps/shared/lib/regulationMerge.test.js
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import JSZip from 'jszip'
+import { alignNodes, nodesToText, stripHistTail, textToNodes } from './regulationMerge.js'
+import { diffNodes } from './regulationDiff.js'
+import { parseRegulationBook } from './regulationParse.js'
+
+let n = 0
+const idGen = () => `x${++n}`
+
+const BASE = [
+  { id: 'c1', parent: null, type: 'chapter', num: '1', title: '총칙' },
+  { id: 'a1', parent: 'c1', type: 'article', num: '1', title: '목적', text: '이 규정은 학업성적 관리에 필요한 사항을 정한다.', hist: [{ kind: '개정', date: '2025-03-01' }] },
+  { id: 'a2', parent: 'c1', type: 'article', num: '2', title: '정의', text: '' },
+  { id: 'p1', parent: 'a2', type: 'paragraph', num: '1', text: '"정기고사"란 {{ref:r1/a1}}에 따른 고사를 말한다.' },
+  { id: 'p2', parent: 'a2', type: 'paragraph', num: '2', text: '수행평가는 과정을 평가한다.' },
+  { id: 'i1', parent: 'p2', type: 'item', num: '1', text: '관찰' },
+  { id: 'i2', parent: 'p2', type: 'item', num: '2', text: '면담' },
+  { id: 't1', parent: 'a2', type: 'table', rows: [{ cells: [{ text: '구분' }, { text: '비율' }] }, { cells: [{ text: '지필' }, { text: '60' }] }] },
+  { id: 'a3', parent: 'c1', type: 'article', num: '3', title: '시행', text: '공고한 날부터 시행한다.' },
+  { id: 'ad', parent: null, type: 'addendum', date: '2025. 3. 1.' },
+]
+// 고정 링크는 「제1조」로 읽는다
+const textOf = (x) => String(x.text || '').replace(/\{\{ref:[^}]+\}\}/g, '제1조')
+
+test('그대로 되돌려 읽으면 바뀐 것이 없다(id·고정 링크·연혁 유지)', () => {
+  const { text, tables } = nodesToText(BASE, { textOf })
+  assert.match(text, /\[표 1\] 구분 \| 비율/)
+  const parsed = textToNodes(text, tables, { idGen })
+  const { nodes } = alignNodes(BASE, parsed.nodes, { textOf })
+  assert.deepEqual(nodes.map((x) => x.id), BASE.map((x) => x.id))
+  const d = diffNodes(BASE, nodes)
+  assert.deepEqual([d.added, d.deleted, d.modified, d.moved], [[], [], [], []])
+  assert.equal(nodes.find((x) => x.id === 'p1').text, BASE[3].text) // {{ref}} 그대로
+  assert.deepEqual(nodes.find((x) => x.id === 'a1').hist, BASE[1].hist)
+})
+
+test('낱말 수정·항 추가·호 삭제·조 「삭제」를 알아본다', () => {
+  const { text, tables } = nodesToText(BASE, { textOf })
+  const edited = text
+    .replace('과정을 평가한다.', '학습 과정을 평가한다.')
+    .replace(/\n\s*2\. 면담/, '')
+    .replace('제3조(시행) 공고한 날부터 시행한다.', '③ 평가 결과는 공개한다.\n제3조 삭제')
+  const parsed = textToNodes(edited, tables, { idGen })
+  const { nodes } = alignNodes(BASE, parsed.nodes, { textOf })
+  const d = diffNodes(BASE, nodes, { textOf: (x) => textOf(x) })
+  assert.deepEqual(d.modified, ['p2'])
+  assert.ok(d.deleted.includes('i2'))
+  assert.ok(d.deleted.includes('a3')) // 번호 유지 삭제
+  assert.equal(nodes.find((x) => x.id === 'a3').deleted, true)
+  const added = nodes.filter((x) => d.added.includes(x.id))
+  assert.equal(added.length, 1)
+  assert.equal(added[0].type, 'paragraph')
+  assert.equal(added[0].parent, 'a2') // 새 항은 옛 조 밑으로
+})
+
+test('조 번호가 밀려도(사이에 새 조) 같은 조로 짝짓는다', () => {
+  const { text, tables } = nodesToText(BASE, { textOf })
+  const edited = text.replace('제2조(정의)', '제2조(용어)\n제3조(정의)').replace('제3조(시행)', '제4조(시행)')
+  const { nodes } = alignNodes(BASE, textToNodes(edited, tables, { idGen }).nodes, { textOf })
+  const a2 = nodes.find((x) => x.id === 'a2')
+  assert.equal(a2.num, '3')
+  assert.equal(a2.title, '정의')
+  assert.equal(nodes.find((x) => x.id === 'a3').num, '4')
+  assert.equal(nodes.filter((x) => x.type === 'article' && x.id.startsWith('x')).length, 1)
+})
+
+test('내려받은 한글 파일의 연혁 표시 「<개정 …>」는 바뀜으로 치지 않는다', () => {
+  assert.equal(stripHistTail('정한다. <개정 2025.03.01.> <신설 2026.3.1.>'), '정한다.')
+  const parsed = textToNodes('제1장 총칙\n제1조(목적) 이 규정은 학업성적 관리에 필요한 사항을 정한다. <개정 2025.03.01.>', [], { idGen })
+  const { nodes } = alignNodes(BASE.slice(0, 2), parsed.nodes, { textOf })
+  assert.equal(nodes[1].id, 'a1')
+  assert.equal(nodes[1].text, BASE[1].text)
+})
+
+// ── 실제 규정집(있을 때만): 학업성적 관리 규정을 통째로 다시 읽어도 바뀐 것이 없어야 한다 ──
+const DOCS = join(import.meta.dirname, '../../../codex-edu/docs')
+const bookFile = existsSync(DOCS) && readdirSync(DOCS).find((f) => f.startsWith('2026학년도 규정집') && f.endsWith('.hwpx'))
+
+test('실제 규정집: 모든 규정이 글로 고치기 왕복에서 그대로', { skip: !bookFile && '원본 규정집 없음' }, async () => {
+  const zip = await JSZip.loadAsync(readFileSync(join(DOCS, bookFile)))
+  const xml = await zip.file('Contents/section0.xml').async('string')
+  const book = parseRegulationBook(xml, { idGen })
+  for (const r of book.regulations) {
+    const { text, tables } = nodesToText(r.nodes)
+    const { nodes } = alignNodes(r.nodes, textToNodes(text, tables, { idGen }).nodes)
+    const d = diffNodes(r.nodes, nodes)
+    const changed = d.added.length + d.deleted.length + d.modified.length
+    assert.equal(changed, 0, `${r.title}: 추가 ${d.added.length} 삭제 ${d.deleted.length} 수정 ${d.modified.length}`)
+  }
+})

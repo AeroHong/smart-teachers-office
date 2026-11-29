@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import JSZip from 'jszip'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -23,21 +22,12 @@ import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import UploadFileIcon from '@mui/icons-material/UploadFile'
-import { parseRegulationBook } from '@shared/lib/regulationParse'
 import { CATEGORIES, guessCategory } from '@shared/lib/regulationTree'
 import { useAuth } from '@shared/contexts/AuthContext'
 import AdminFrame from '../components/AdminFrame'
 import RegulationBody from '../components/RegulationBody'
 import { importBook, useBook } from '../lib/data'
-
-async function readBook(file) {
-  let zip
-  try { zip = await JSZip.loadAsync(file) } catch { throw new Error('한글(hwpx) 파일이 아닙니다. 한글에서 "다른 이름으로 저장 → hwpx"로 저장해 주세요.') }
-  const names = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/.test(n)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]))
-  if (!names.length) throw new Error('hwpx 안에 본문(section)이 없습니다.')
-  const xmls = await Promise.all(names.map((n) => zip.file(n).async('string')))
-  return parseRegulationBook(xmls)
-}
+import { readBook } from '../lib/hwpxImport'
 
 /** 표지에서 규정집 이름·기준일 짐작 — 「2026학년도」 「(2026.3.1. 현재)」 */
 function guessMeta(cover, fileName) {

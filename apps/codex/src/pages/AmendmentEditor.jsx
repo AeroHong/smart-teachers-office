@@ -17,28 +17,35 @@ import Stack from '@mui/material/Stack'
 import Switch from '@mui/material/Switch'
 import Tab from '@mui/material/Tab'
 import Tabs from '@mui/material/Tabs'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
+import UploadFileIcon from '@mui/icons-material/UploadFile'
 import { comparisonRows, diffNodes, refTextOf } from '@shared/lib/regulationDiff'
 import {
   convertPlainRefs, insertAfter, insertChild, markDeleted, moveNode, newBranchArticle, newNode, removeNode, updateNode,
 } from '@shared/lib/regulationEdit'
-import { refToken, renumber } from '@shared/lib/regulationTree'
+import { alignUpload } from '@shared/lib/regulationMerge'
+import { REF_TOKEN, indexNodes, refToken, renumber } from '@shared/lib/regulationTree'
 import { childrenOf, dependentsOf } from '@shared/lib/regulationHierarchy'
 import { useAuth } from '@shared/contexts/AuthContext'
 import AdminFrame from '../components/AdminFrame'
 import CompareTable from '../components/CompareTable'
 import EditRow from '../components/EditRow'
 import RefPicker from '../components/RefPicker'
+import TextEditMode from '../components/TextEditMode'
 import {
   applyAmendment, deleteAmendment, getCurrentNodes, getVersion, listAmendmentLog, makeFindReg, saveAmendment, useAmendment, useBook,
 } from '../lib/data'
-import { downloadComparisonHwpx } from '../lib/hwpxExport'
+import { downloadComparisonHwpx, downloadRegulationHwpx } from '../lib/hwpxExport'
+import { readRegulationCandidates } from '../lib/hwpxImport'
 import { useRegulationRole } from '../lib/useRegulationRole'
 import { STATUS } from './AmendmentsPage'
 
 const KINDS = ['일부개정', '전부개정', '폐지']
 const META = ['title', 'kind', 'reason', 'effectiveDate', 'staffMeetingDate', 'committeeDate']
+const MODE_KEY = 'codex.amendmentEditMode'
 const ACTION_LABEL = { add: '추가', modify: '수정', delete: '삭제', move: '이동', create: '만듦', meta: '정보', status: '상태', apply: '확정' }
 
 /** 개정안 편집 — /amendments/:id */
@@ -60,6 +67,11 @@ export default function AmendmentEditor() {
   const [refFor, setRefFor] = useState(null) // { nodeId, caret }
   const [confirmApply, setConfirmApply] = useState(false)
   const [strikeOld, setStrikeOld] = useState(false)
+  const [mode, setMode] = useState(() => localStorage.getItem(MODE_KEY) || 'text') // 'text' 글로 | 'rows' 칸으로
+  const [foreign, setForeign] = useState(() => new Map()) // 다른 규정 regId → byId(고정 링크를 글자로 풀 때)
+  const [upload, setUpload] = useState(null) // { fileName, cands, pick } 규정집 전체 파일이면 고르기
+  const [uploadPreview, setUploadPreview] = useState(null) // { fileName, nodes, counts, warnings }
+  const [reading, setReading] = useState(false)
 
   // 처음 불러오기 + 다른 사람이 저장했을 때(내가 고친 게 없으면) 새로 받기
   const dirty = !!draft && !!baseline && (draft.nodes !== baseline.nodes || META.some((k) => (draft[k] ?? '') !== (baseline[k] ?? '')))
@@ -91,6 +103,24 @@ export default function AmendmentEditor() {
   const findReg = useMemo(() => makeFindReg(book), [book])
   const regTitle = useCallback((rid) => book?.regulations?.find((r) => r.id === rid)?.title || '', [book])
 
+  // 본문이 가리키는 다른 규정 — 한 번 읽어 두고 「글로 고치기」·파일 올리기에서 고정 링크를 글자로 푼다
+  const foreignKey = useMemo(() => {
+    const ids = new Set()
+    for (const n of draft?.nodes || []) for (const m of String(n.text || '').matchAll(REF_TOKEN)) if (m[1] !== regId) ids.add(m[1])
+    return [...ids].sort().join(',')
+  }, [draft?.nodes, regId])
+  useEffect(() => {
+    const ids = foreignKey ? foreignKey.split(',').filter((r) => !foreign.has(r)) : []
+    if (!ids.length || !book) return
+    Promise.all(ids.map((r) => loadNodes(r).then((ns) => [r, indexNodes(ns).byId]).catch(() => [r, null])))
+      .then((list) => setForeign((m) => new Map([...m, ...list])))
+  }, [foreignKey, book]) // eslint-disable-line react-hooks/exhaustive-deps
+  const plainOf = useMemo(() => {
+    if (!draft) return (n) => n.text || ''
+    const f = refTextOf({ regId, oldNodes: draft.nodes, newNodes: draft.nodes, regTitle, foreignById: (r) => foreign.get(r) || null })
+    return (n) => f(n, 'new')
+  }, [draft?.nodes, regId, regTitle, foreign]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // 바뀐 줄 표시
   const states = useMemo(() => {
     if (!baseNodes || !draft) return new Map()
@@ -119,6 +149,39 @@ export default function AmendmentEditor() {
     for (const n of draft?.nodes || []) m.set(n.id, n.parent ? (m.get(n.parent) ?? 0) + 1 : 0)
     return m
   }, [draft])
+
+  const changeMode = (m) => { if (!m) return; setMode(m); localStorage.setItem(MODE_KEY, m) }
+
+  // 고친 한글 파일 올리기 — 파일 안 조문을 지금 개정안 조문과 짝지어 통째로 바꾼다(확인 창을 거쳐)
+  const previewUpload = (fileName, cand) => {
+    setUpload(null)
+    if (!cand.nodes.some((x) => x.type === 'article' || x.type === 'chapter') && draft.nodes.some((x) => x.type === 'article')) {
+      setErr('파일에서 조문(제1조 …)을 찾지 못했습니다. 이 규정이 든 한글(hwpx) 파일인지 확인해 주세요.')
+      return
+    }
+    const { nodes } = alignUpload(draft.nodes, cand.nodes, { textOf: plainOf, title: amd.regTitle })
+    const textOf = refTextOf({ regId, oldNodes: draft.nodes, newNodes: nodes, regTitle, foreignById: (r) => foreign.get(r) || null })
+    const d = diffNodes(draft.nodes, nodes, { textOf })
+    setUploadPreview({ fileName, nodes, warnings: cand.warnings || [], counts: { added: d.added.length, modified: d.modified.length, deleted: d.deleted.length, total: nodes.length } })
+  }
+  const onUploadFile = async (file) => {
+    if (!file) return
+    setErr(''); setReading(true)
+    try {
+      const cands = await readRegulationCandidates(file, amd.regTitle)
+      if (cands.length > 1) setUpload({ fileName: file.name, cands, pick: cands[0].score >= 0.6 ? 0 : -1 })
+      else previewUpload(file.name, cands[0])
+    } catch (e) { setErr(e.message) }
+    setReading(false)
+  }
+  const applyUpload = () => {
+    const next = uploadPreview.nodes
+    setNodes(() => next)
+    setUploadPreview(null)
+    setTab(1)
+    setMsg('파일 내용을 개정안에 넣었습니다. 신구대조표를 확인하고 「저장」을 눌러 주세요.')
+  }
+  const downloadDraft = () => downloadRegulationHwpx({ title: amd.regTitle, version: { nodes: draft.nodes }, history: [], regId, book, loadNodes }).catch((e) => setErr(e.message))
 
   const setNodes = (fn) => setDraft((d) => ({ ...d, nodes: fn(d.nodes) }))
   const onChange = useCallback((nid, patch) => setNodes((ns) => updateNode(ns, nid, patch)), [])
@@ -243,13 +306,39 @@ export default function AmendmentEditor() {
           <Tab label={`신구대조표${changeCount ? ` (${changeCount})` : ''}`} />
           <Tab label="작업 기록" />
         </Tabs>
+        {tab === 0 && (
+          <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => changeMode(v)}>
+            <ToggleButton value="text">글로 고치기</ToggleButton>
+            <ToggleButton value="rows">칸으로 고치기</ToggleButton>
+          </ToggleButtonGroup>
+        )}
         {tab === 0 && !readOnly && <Button size="small" onClick={doRenumber}>번호 다시 매기기</Button>}
         {tab === 1 && <FormControlLabel control={<Switch checked={strikeOld} onChange={(e) => setStrikeOld(e.target.checked)} />} label="현행 쪽 취소선" />}
         <Button size="small" variant="outlined" disabled={!changeCount || !baseNodes} onClick={downloadHwpx}>신구대조표 한글(hwpx)</Button>
         {!readOnly && <Button size="small" color="error" onClick={remove}>개정안 지우기</Button>}
       </Stack>
 
-      {tab === 0 && (
+      {tab === 0 && !readOnly && !isRepeal && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5, bgcolor: 'action.hover' }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
+            <Typography variant="body2" sx={{ flex: 1 }}>
+              <b>한글로 통째 고치기</b> — ① 지금 개정안을 한글로 내려받아 ② 한글에서 마음껏 고친 뒤 ③ 그 파일을 올리면 바뀐 곳만 골라 개정안에 넣습니다.
+              원본 규정집 파일 전체를 올려도 이 규정만 골라 읽습니다.
+            </Typography>
+            <Button size="small" variant="outlined" onClick={downloadDraft} sx={{ flexShrink: 0 }}>① 한글로 내려받기</Button>
+            <Button size="small" variant="contained" component="label" disabled={reading} sx={{ flexShrink: 0 }} startIcon={reading ? <CircularProgress size={14} color="inherit" /> : <UploadFileIcon />}>
+              ③ 고친 파일 올리기
+              <input type="file" hidden accept=".hwpx" onChange={(e) => { onUploadFile(e.target.files?.[0]); e.target.value = '' }} />
+            </Button>
+          </Stack>
+        </Paper>
+      )}
+      {tab === 0 && mode === 'text' && (
+        <Paper variant="outlined" sx={{ p: 1.5 }}>
+          <TextEditMode nodes={draft.nodes} readOnly={readOnly} textOf={plainOf} onApply={(next) => setNodes(() => next)} />
+        </Paper>
+      )}
+      {tab === 0 && mode === 'rows' && (
         <Paper variant="outlined" sx={{ p: 1.5 }}>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
             줄 왼쪽 색: <b style={{ color: '#16a34a' }}>추가</b> · <b style={{ color: '#d97706' }}>수정</b> · <b style={{ color: '#dc2626' }}>삭제</b>
@@ -290,6 +379,49 @@ export default function AmendmentEditor() {
         <DialogActions>
           <Button onClick={() => setConfirmApply(false)}>취소</Button>
           <Button variant="contained" color="success" disabled={!draft.effectiveDate || busy} onClick={apply}>확정</Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={!!upload} onClose={() => setUpload(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>어느 규정을 넣을까요?</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2" gutterBottom>「{upload?.fileName}」에 규정이 {upload?.cands.length}개 있습니다. 「{amd.regTitle}」에 넣을 규정을 고르세요.</Typography>
+          <TextField select fullWidth size="small" value={upload?.pick ?? -1} onChange={(e) => setUpload((u) => ({ ...u, pick: Number(e.target.value) }))}>
+            <MenuItem value={-1} disabled>고르세요</MenuItem>
+            {(upload?.cands || []).map((c, i) => <MenuItem key={i} value={i}>{c.title} (조문 {c.nodes.filter((x) => x.type === 'article').length}개)</MenuItem>)}
+          </TextField>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUpload(null)}>취소</Button>
+          <Button variant="contained" disabled={!upload || upload.pick < 0} onClick={() => previewUpload(upload.fileName, upload.cands[upload.pick])}>다음</Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={!!uploadPreview} onClose={() => setUploadPreview(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>파일 내용으로 개정안을 바꿀까요?</DialogTitle>
+        <DialogContent dividers>
+          {uploadPreview && (() => {
+            const c = uploadPreview.counts
+            const none = !c.modified && !c.added && !c.deleted
+            return (
+              <Stack spacing={1.5}>
+                <Typography variant="body2">「{uploadPreview.fileName}」을 지금 개정안과 맞춰 보았습니다.</Typography>
+                <Stack direction="row" spacing={1}>
+                  <Chip color="warning" variant="outlined" label={`수정 ${c.modified}`} />
+                  <Chip color="success" variant="outlined" label={`추가 ${c.added}`} />
+                  <Chip color="error" variant="outlined" label={`삭제 ${c.deleted}`} />
+                </Stack>
+                {none && <Alert severity="info">지금 개정안과 다른 곳이 없습니다.</Alert>}
+                {c.deleted + c.added > c.total * 0.5 && <Alert severity="warning">바뀐 곳이 아주 많습니다. 다른 규정 파일을 올린 것은 아닌지 확인하세요.</Alert>}
+                {!!uploadPreview.warnings.length && <Alert severity="warning">번호 확인: {uploadPreview.warnings.slice(0, 3).join(' · ')}</Alert>}
+                <Typography variant="caption" color="text.secondary">
+                  글이 그대로인 조문은 참조 링크·연혁 표시를 그대로 둡니다. 넣은 뒤 신구대조표에서 확인하고, 마음에 들지 않으면 저장하지 말고 페이지를 새로 고치세요.
+                </Typography>
+              </Stack>
+            )
+          })()}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUploadPreview(null)}>취소</Button>
+          <Button variant="contained" disabled={!uploadPreview || (!uploadPreview.counts.modified && !uploadPreview.counts.added && !uploadPreview.counts.deleted)} onClick={applyUpload}>개정안에 넣기</Button>
         </DialogActions>
       </Dialog>
       <Snackbar open={!!msg} autoHideDuration={6000} onClose={() => setMsg('')} message={msg} />
