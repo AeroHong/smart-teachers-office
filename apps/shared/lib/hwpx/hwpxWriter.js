@@ -91,30 +91,35 @@ export function table({ widths, rows, headerRows = 1, inline = false }) {
     + body + '</hp:tbl>'
 }
 
-/** 표를 담는 문단 */
-export const tablePara = (tableXml) => `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="4">${tableXml}<hp:t/></hp:run></hp:p>`
+/** 표를 담는 문단 — 서식을 바꿔 끼운 문서(규정집)는 그 문서의 문단·스타일·글자 모양 ID를 넘긴다 */
+export const tablePara = (tableXml, { paraPr = 0, styleId = 0, charPr = 4 } = {}) =>
+  `<hp:p id="0" paraPrIDRef="${paraPr}" styleIDRef="${styleId}" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="${charPr}">${tableXml}<hp:t/></hp:run></hp:p>`
 
 /**
  * section0.xml — 첫 문단에 용지 설정(secPrRun)과 제목을 함께 둔다(한글이 저장한 파일과 같은 모양).
  * @param {string} title 첫 줄 제목(16pt 굵게, 가운데)
  * @param {string[]} paras 그 뒤 문단들(para·tablePara 결과)
+ * @param {{ paraPr?, styleId?, charPr? }} [o] 제목 문단 모양(서식을 바꿔 끼운 문서용)
  */
-export function sectionXml(title, paras) {
+export function sectionXml(title, paras, { paraPr = 0, styleId = 0, charPr = CHAR.title } = {}) {
   return sectionHead
-    + `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${secPrRun}${run(CHAR.title, title)}</hp:p>`
+    + `<hp:p id="0" paraPrIDRef="${paraPr}" styleIDRef="${styleId}" pageBreak="0" columnBreak="0" merged="0">${secPrRun}${run(charPr, title)}</hp:p>`
     + paras.join('')
     + '</hs:sec>'
 }
 
-/** hwpx(zip) Blob. mimetype은 맨 앞·무압축이어야 한글이 형식을 알아본다. */
-export async function buildHwpxBlob(title, section0) {
+/**
+ * hwpx(zip) Blob. mimetype은 맨 앞·무압축이어야 한글이 형식을 알아본다.
+ * @param {{ header?: (templateHeader: string) => string }} [o] header.xml 바꿔 끼우기(규정집 서식 regulationStyle.js)
+ */
+export async function buildHwpxBlob(title, section0, { header } = {}) {
   const zip = new JSZip()
   const add = zip.file.bind(zip)
   // 한글이 저장한 파일처럼 폴더 항목 없이 파일만 넣는다
   zip.file = (name, data, opts = {}) => add(name, data, { createFolders: false, ...opts })
   zip.file('mimetype', 'application/hwp+zip', { compression: 'STORE' })
   zip.file('version.xml', versionXml, { compression: 'STORE' })
-  zip.file('Contents/header.xml', headerXml)
+  zip.file('Contents/header.xml', header ? header(headerXml) : headerXml)
   zip.file('Contents/section0.xml', section0)
   zip.file('settings.xml', settingsXml)
   zip.file('META-INF/container.rdf', containerRdf)
