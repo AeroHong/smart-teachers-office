@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { alignNodes, nodesToText, textToNodes } from '@shared/lib/regulationMerge'
+import { updateNode } from '@shared/lib/regulationEdit'
+import TableEditor from './TableEditor'
 
 /**
  * 「글로 고치기」 — 규정 전체를 한 장짜리 글로 고친다(칸 하나하나 대신).
@@ -15,6 +18,7 @@ export default function TextEditMode({ nodes, readOnly, textOf, onApply }) {
   const made = useMemo(() => nodesToText(nodes, { textOf }), [nodes, textOf])
   const [text, setText] = useState(made.text)
   const [note, setNote] = useState(null)
+  const [tableAt, setTableAt] = useState(-1) // 고치는 [표 n]의 n-1
   const base = useRef(made)
   // 밖에서 조문이 바뀌면(번호 다시 매기기·파일 올리기·다른 사람 저장) 고치던 게 없을 때만 새로 그린다
   useEffect(() => {
@@ -55,6 +59,25 @@ export default function TextEditMode({ nodes, readOnly, textOf, onApply }) {
           '&:focus': { borderColor: 'primary.main' },
         }}
       />
+      {!readOnly && !!made.tables.length && (
+        <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" alignItems="center">
+          <Typography variant="caption" color="text.secondary">표 고치기:</Typography>
+          {made.tables.map((t, i) => (
+            <Chip
+              key={t.id} size="small" variant="outlined" clickable
+              label={`[표 ${i + 1}] ${(t.rows?.[0]?.cells || []).map((c) => c.text.replace(/\s+/g, '')).join('·').slice(0, 24)}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { apply(); setTableAt(i) }}
+            />
+          ))}
+        </Stack>
+      )}
+      {tableAt >= 0 && made.tables[tableAt] && (
+        <TableEditor
+          node={made.tables[tableAt]} open onClose={() => setTableAt(-1)}
+          onSave={(rows) => onApply(updateNode(nodes, made.tables[tableAt].id, { rows }))}
+        />
+      )}
       {!readOnly && (
         <Stack direction="row" spacing={1}>
           <Button size="small" variant="outlined" disabled={!dirty} onClick={apply}>반영</Button>

@@ -1,10 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Dialog from '@mui/material/Dialog'
-import DialogActions from '@mui/material/DialogActions'
-import DialogContent from '@mui/material/DialogContent'
-import DialogTitle from '@mui/material/DialogTitle'
 import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import ListSubheader from '@mui/material/ListSubheader'
@@ -16,6 +12,7 @@ import Typography from '@mui/material/Typography'
 import MoreVertIcon from '@mui/icons-material/MoreVert'
 import { childTypes, TYPE_LABEL } from '@shared/lib/regulationEdit'
 import { nodePrefix } from '@shared/lib/regulationTree'
+import TableEditor from './TableEditor'
 
 export const STATE_COLOR = { added: '#16a34a', modified: '#d97706', deleted: '#dc2626' }
 
@@ -32,42 +29,6 @@ function LazyField({ value, onCommit, onCaret, inputRef, ...rest }) {
       onSelect={(e) => onCaret?.(e.target.selectionStart)}
       onBlur={() => { if (v !== (value ?? '')) onCommit(v) }}
     />
-  )
-}
-
-function TableEditor({ node, open, onClose, onSave }) {
-  const [rows, setRows] = useState(node.rows)
-  useEffect(() => { if (open) setRows(node.rows) }, [open, node.rows])
-  const setCell = (r, c, text) => setRows((rs) => rs.map((row, i) => (i !== r ? row : { cells: row.cells.map((cell, k) => (k === c ? { ...cell, text } : cell)) })))
-  const cols = Math.max(...rows.map((r) => r.cells.length), 1)
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="lg" fullWidth>
-      <DialogTitle>표 고치기</DialogTitle>
-      <DialogContent dividers>
-        <Typography variant="caption" color="text.secondary">칸 합치기(병합)는 원본 모양을 그대로 둡니다. 글만 고치거나 행을 더하고 뺄 수 있습니다.</Typography>
-        <Box sx={{ overflowX: 'auto', mt: 1 }}>
-          <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-            <tbody>
-              {rows.map((r, ri) => (
-                <tr key={ri}>
-                  {r.cells.map((c, ci) => (
-                    <td key={ci} colSpan={c.colSpan || 1} rowSpan={c.rowSpan || 1} style={{ border: '1px solid #ddd', padding: 2, minWidth: 90 }}>
-                      <TextField size="small" multiline fullWidth value={c.text} onChange={(e) => setCell(ri, ci, e.target.value)} />
-                    </td>
-                  ))}
-                  <td><Button size="small" color="error" onClick={() => setRows((rs) => rs.filter((_, i) => i !== ri))}>행 빼기</Button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
-        <Button size="small" sx={{ mt: 1 }} onClick={() => setRows((rs) => [...rs, { cells: Array.from({ length: cols }, () => ({ text: '' })) }])}>행 더하기</Button>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>취소</Button>
-        <Button variant="contained" onClick={() => { onSave(rows); onClose() }}>적용</Button>
-      </DialogActions>
-    </Dialog>
   )
 }
 
