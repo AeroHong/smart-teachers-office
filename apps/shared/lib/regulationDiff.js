@@ -34,8 +34,16 @@ export function refTextOf({ regId, oldNodes, newNodes, regTitle = () => '', fore
 export function nodeContentChanged(a, b, textOf) {
   if (textOf) { a = withText(a, 'old', textOf); b = withText(b, 'new', textOf) }
   for (const f of FIELDS) if ((a[f] ?? '') !== (b[f] ?? '')) return true
-  if (a.type === 'table' && JSON.stringify(a.rows || []) !== JSON.stringify(b.rows || [])) return true
+  if (a.type === 'table' && tableKey(a.rows) !== tableKey(b.rows)) return true
   return false
+}
+
+/**
+ * 표 비교 열쇠 — 칸의 글·병합만 본다. Firestore에서 읽은 칸 객체는 속성 순서가 그때그때 달라
+ * JSON.stringify로 비교하면 안 바뀐 표도 「수정」이 된다(2026-11-30 학업성적 관리 규정 개정안 표 33개).
+ */
+export function tableKey(rows) {
+  return (rows || []).map((r) => (r.cells || []).map((c) => `${c.colSpan || 1}x${c.rowSpan || 1}:${String(c.text ?? '').replace(/\s+/g, ' ').trim()}`).join('␟')).join('␞')
 }
 
 /** 두 노드 목록의 차이 — id 목록 */

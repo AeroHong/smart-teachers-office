@@ -95,3 +95,25 @@ test('실제 규정집: 모든 규정이 글로 고치기 왕복에서 그대로
     assert.equal(changed, 0, `${r.title}: 추가 ${d.added.length} 삭제 ${d.deleted.length} 수정 ${d.modified.length}`)
   }
 })
+
+test('표 칸 속성 순서가 달라도(Firestore에서 읽은 것) 바뀐 것이 아니다', () => {
+  const a = [{ id: 't', parent: null, type: 'table', rows: [{ cells: [{ text: '구분', colSpan: 1, rowSpan: 2 }] }] }]
+  const b = [{ id: 't', parent: null, type: 'table', rows: [{ cells: [{ rowSpan: 2, text: '구분', colSpan: 1 }] }] }]
+  assert.deepEqual(diffNodes(a, b).modified, [])
+})
+
+test('사이에 호를 끼워 넣으면 그 호만 추가, 밀린 호는 번호만 바뀐다', () => {
+  const old = [
+    { id: 'p', parent: null, type: 'article', num: '1', title: '감독', text: '' },
+    { id: 'h1', parent: 'p', type: 'item', num: '1', text: '감독교사는 고사 시작 10분 전에 입실한다.' },
+    { id: 'h2', parent: 'p', type: 'item', num: '2', text: '고사 시작 전 학생들에게 시험지 매수와 문항수 등을 고지한다.' },
+    { id: 'h3', parent: 'p', type: 'item', num: '3', text: '학생들에게 답안작성 요령과 지정된 필기도구 사용법을 사전에 지도하여야 한다.' },
+  ]
+  const text = '제1조(감독)\n1. 감독교사는 고사 시작 20분 전에 입실한다.\n2. 시험지 배부 전 학생의 소지품과 안경 등을 점검한다.\n3. 고사 시작 전 학생들에게 시험지 매수와 문항수 등을 고지한다.\n4. 학생들에게 답안작성 요령과 지정된 필기도구 사용법을 사전에 지도하여야 한다.'
+  const { nodes } = alignNodes(old, textToNodes(text, [], { idGen }).nodes)
+  const d = diffNodes(old, nodes)
+  assert.deepEqual(d.modified.sort(), ['h1', 'h2', 'h3'].sort()) // h1 글, h2·h3 번호
+  assert.equal(nodes.find((x) => x.id === 'h2').num, '3')
+  assert.equal(d.added.length, 1)
+  assert.match(nodes.find((x) => x.id === d.added[0]).text, /^시험지 배부 전/)
+})

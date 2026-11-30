@@ -11,6 +11,7 @@
  */
 import { nodeLine, tableText } from './regulationTree.js'
 import { makeNodeId, parseRegulation } from './regulationParse.js'
+import { tableKey } from './regulationDiff.js'
 
 const CONTENT = ['type', 'num', 'branch', 'title', 'text', 'date', 'rows', 'deleted']
 
@@ -102,31 +103,50 @@ export function alignNodes(oldNodes, newNodes, { textOf = (n) => n.text || '' } 
   const anchors = lcsPairs(A, B)
   for (const [i, j] of anchors) pairOf.set(j, i)
 
-  // 짝 사이 틈 — 같은 종류이고 글이 닮았으면 수정으로
-  const bounds = [[-1, -1], ...anchors, [oldNodes.length, newNodes.length]]
-  for (let k = 0; k < bounds.length - 1; k++) {
-    const [i0, j0] = bounds[k]; const [i1, j1] = bounds[k + 1]
-    let from = i0 + 1
-    for (let j = j0 + 1; j < j1; j++) {
-      const b = newNodes[j]
-      const bb = bodyOf(b, newText[j])
-      let best = -1; let score = 0
-      for (let i = from; i < i1 && i < from + 40; i++) {
-        const a = oldNodes[i]
-        if (a.type !== b.type) continue
-        const ab = bodyOf(a, oldText[i])
-        let s = !ab && !bb ? 0.6 : textSimilarity(ab, bb)
-        const sameNum = (a.num ?? '') === (b.num ?? '') && (a.branch ?? '') === (b.branch ?? '')
-        if (sameNum) s += 0.15
-        // 「제3조 삭제」 — 같은 번호를 삭제로 바꾸거나 되살린 것
-        if (sameNum && a.num && (a.deleted || b.deleted)) s = Math.max(s, 0.8)
-        // 조는 제목이 같으면 본문을 많이 고쳐도 같은 조
-        if (a.type === 'article' && a.title && a.title === b.title) s += 0.3
-        if (s > score) { score = s; best = i }
-      }
-      if (best >= 0 && score >= 0.5) { pairOf.set(j, best); from = best + 1 }
+  // 짝 사이 틈 차례로 훑기
+  const eachGap = (fn) => {
+    const pairs = [...pairOf].map(([j, i]) => [i, j]).sort((x, y) => x[1] - y[1])
+    const bounds = [[-1, -1], ...pairs, [oldNodes.length, newNodes.length]]
+    for (let k = 0; k < bounds.length - 1; k++) {
+      const [i0, j0] = bounds[k]; const [i1, j1] = bounds[k + 1]
+      if (i1 - i0 > 1 && j1 - j0 > 1) fn(i0 + 1, i1, j0 + 1, j1)
     }
   }
+  const BA = oldNodes.map((n, i) => `${n.type}|${bodyOf(n, oldText[i])}`)
+  const BB = newNodes.map((n, j) => `${n.type}|${bodyOf(n, newText[j])}`)
+
+  // 2) 글은 같고 번호만 밀린 것(사이에 호를 끼워 넣음 등) — 번호를 뺀 글로 다시 LCS
+  eachGap((i0, i1, j0, j1) => {
+    for (const [i, j] of lcsPairs(BA.slice(i0, i1), BB.slice(j0, j1))) if (BA[i0 + i].length > 8) pairOf.set(j0 + j, i0 + i)
+  })
+
+  // 3) 남은 것 — 같은 종류이고 글이 닮았으면 수정으로. 점수 높은 짝부터, 순서가 엇갈리지 않게
+  const score = (i, j) => {
+    const a = oldNodes[i]; const b = newNodes[j]
+    if (a.type !== b.type) return 0
+    const ab = bodyOf(a, oldText[i]); const bb = bodyOf(b, newText[j])
+    let s = !ab && !bb ? 0.6 : textSimilarity(ab, bb)
+    const sameNum = (a.num ?? '') === (b.num ?? '') && (a.branch ?? '') === (b.branch ?? '')
+    if (sameNum) s += 0.1
+    // 「제3조 삭제」 — 같은 번호를 삭제로 바꾸거나 되살린 것
+    if (sameNum && a.num && (a.deleted || b.deleted)) s = Math.max(s, 0.8)
+    // 조는 제목이 같으면 본문을 많이 고쳐도 같은 조
+    if (a.type === 'article' && a.title && a.title === b.title) s += 0.3
+    return s
+  }
+  eachGap((i0, i1, j0, j1) => {
+    const cands = []
+    for (let j = j0; j < j1; j++) for (let i = Math.max(i0, i0 + (j - j0) - 60); i < i1 && i < i0 + (j - j0) + 60; i++) {
+      const s = score(i, j)
+      if (s >= 0.5) cands.push([s, i, j])
+    }
+    cands.sort((x, y) => y[0] - x[0])
+    const took = []
+    for (const [, i, j] of cands) {
+      if (took.some(([ti, tj]) => ti === i || tj === j || (ti < i) !== (tj < j))) continue
+      took.push([i, j]); pairOf.set(j, i)
+    }
+  })
 
   const idOf = new Map()
   newNodes.forEach((b, j) => idOf.set(b.id, pairOf.has(j) ? oldNodes[pairOf.get(j)].id : b.id))
@@ -154,7 +174,7 @@ export function alignNodes(oldNodes, newNodes, { textOf = (n) => n.text || '' } 
     for (const f of CONTENT) if (b[f] !== undefined && b[f] !== '' && b[f] !== false) out[f] = b[f]
     // 옛 노드에 있던 빈 값 필드(text: '' 등)는 모양을 맞춰 둔다
     for (const f of ['text', 'title', 'num', 'date']) if (a[f] !== undefined && out[f] === undefined) out[f] = ''
-    if (b.type === 'table') out.rows = b.rows
+    if (b.type === 'table') out.rows = tableKey(a.rows) === tableKey(b.rows) ? a.rows : b.rows
     if (a.text !== undefined || b.text !== undefined) {
       const same = norm(stripHistTail(oldText[i])) === norm(stripHistTail(newText[j]))
       if (same || b.deleted) out.text = a.text ?? ''
