@@ -152,12 +152,143 @@ export function tableLines(rows) {
     }
     const n = a.rowLines[r]
     for (let i = 0; i < n; i++) {
-      const parts = cells.map((c, k) => {
-        const kind = a.pos[r][k].colSpan > 1 ? 'text' : a.colKind[a.pos[r][k].col]
-        return isSplitCell(c.text, kind, n) ? (cellLines(c.text)[i] ?? '').trim() : cellLines(c.text).join(' ').trim()
+      // role — num: 번호 칸, cat: 여러 줄 행에서 세로로 합쳐 보이는 분류 칸(「수업」), cell: 그 밖
+      const parts = []; const roles = []; const spans = []
+      cells.forEach((c, k) => {
+        const p = a.pos[r][k]
+        const kind = p.colSpan > 1 ? 'text' : a.colKind[p.col]
+        const split = isSplitCell(c.text, kind, n)
+        parts.push(split ? (cellLines(c.text)[i] ?? '').trim() : cellLines(c.text).join(' ').trim())
+        roles.push(kind === 'num' ? 'num' : !split && n > 1 ? 'cat' : 'cell')
+        spans.push(p.colSpan)
       })
-      out.push({ head: false, text: parts.join(' | ') })
+      out.push({ head: false, text: parts.join(' | '), parts, roles, spans })
     }
   })
   return out
+}
+
+/** 표의 머리 행(신구대조표에 표 모양으로 그릴 때) — [[{ text, colSpan, rowSpan }]] */
+export function tableHeader(rows) {
+  const a = analyzeTable(rows || [])
+  return (rows || []).slice(0, a.headerRows).map((row) => row.cells.map((c) => ({ text: cellLines(c.text).join(' ').trim(), colSpan: c.colSpan || 1, rowSpan: c.rowSpan || 1 })))
+}
+
+// ── 항 번호 자동 매기기 ─────────────────────────────────────────
+
+/** 번호 칸(열)과 내용 칸(번호 칸 오른쪽의 가장 긴 글 열) — 없으면 null */
+export function numberColumns(rows) {
+  const a = analyzeTable(rows || [])
+  const num = a.colKind.indexOf('num')
+  if (num < 0 || !a.lineMode) return null
+  let content = -1; let best = -1
+  ;(rows || []).forEach((row, r) => {
+    if (r < a.headerRows) return
+    row.cells.forEach((c, k) => {
+      const p = a.pos[r][k]
+      if (p.col > num && a.colKind[p.col] === 'text') { const len = c.text.length; if (len > best) { best = len; content = p.col } }
+    })
+  })
+  return content < 0 ? null : { num, content }
+}
+
+const cellAt = (a, rows, r, col) => rows[r].cells.findIndex((_, k) => a.pos[r][k].col === col && a.pos[r][k].colSpan === 1)
+
+/** 번호 칸의 숫자 목록(차례대로) */
+export function tableNumbers(rows) {
+  const nc = numberColumns(rows)
+  if (!nc) return []
+  const a = analyzeTable(rows)
+  const out = []
+  rows.forEach((_, r) => {
+    if (r < a.headerRows) return
+    const k = cellAt(a, rows, r, nc.num)
+    if (k >= 0) for (const l of cellLines(rows[r].cells[k].text)) if (/^\d+$/.test(l.trim())) out.push(Number(l.trim()))
+  })
+  return out
+}
+
+/**
+ * 자동 번호를 쓸 수 있나 — 번호 칸이 있고, 줄이 어긋난 행이 없을 때(어긋나 있으면 번호가 엉뚱한 줄에 붙는다).
+ * @returns {{ ok: boolean, sequential: boolean, reason?: string }}
+ */
+export function autoNumberState(rows) {
+  const nc = numberColumns(rows)
+  if (!nc) return { ok: false, sequential: false, reason: '번호 칸이 없는 표입니다' }
+  const a = analyzeTable(rows)
+  if (a.mismatch.some(Boolean)) return { ok: false, sequential: false, reason: '줄이 어긋난 행(⚠)을 먼저 맞춰 주세요' }
+  const ns = tableNumbers(rows)
+  return { ok: true, sequential: ns.length > 1 && ns.every((x, i) => i === 0 || x === ns[i - 1] + 1) }
+}
+
+/**
+ * 번호 칸을 차례대로 다시 매긴다 — 번호나 내용이 있는 줄이 한 항목(내용이 두 줄로 넘어간 빈 줄은 건너뜀).
+ * @param {{ start?: number }} [opts] 첫 번호(없으면 지금 첫 번호, 그것도 없으면 1)
+ */
+export function renumberTable(rows, { start } = {}) {
+  const nc = numberColumns(rows)
+  if (!nc) return rows
+  const a = analyzeTable(rows)
+  let seq = start ?? tableNumbers(rows)[0] ?? 1
+  let changed = false
+  const out = rows.map((row, r) => {
+    if (r < a.headerRows) return row
+    const kn = cellAt(a, rows, r, nc.num); const kc = cellAt(a, rows, r, nc.content)
+    if (kn < 0) return row
+    const n = a.rowLines[r]
+    const numL = cellLines(row.cells[kn].text); const conL = kc >= 0 ? cellLines(row.cells[kc].text) : []
+    const next = []
+    for (let i = 0; i < n; i++) next.push((numL[i] || '').trim() || (conL[i] || '').trim() ? String(seq++) : '')
+    while (next.length && !next[next.length - 1]) next.pop()
+    const text = next.join('\n')
+    if (text === row.cells[kn].text) return row
+    changed = true
+    return { cells: row.cells.map((c, k) => (k === kn ? { ...c, text } : c)) }
+  })
+  return changed ? out : rows
+}
+
+/** 번호 칸 숫자를 모두 delta만큼 민다 */
+export function shiftTableNumbers(rows, delta) {
+  const nc = numberColumns(rows)
+  if (!nc || !delta) return rows
+  const a = analyzeTable(rows)
+  return rows.map((row, r) => {
+    if (r < a.headerRows) return row
+    const k = cellAt(a, rows, r, nc.num)
+    if (k < 0) return row
+    const text = row.cells[k].text.split('\n').map((l) => (/^\s*\d+\s*$/.test(l) ? String(Number(l) + delta) : l)).join('\n')
+    return { cells: row.cells.map((c, j) => (j === k ? { ...c, text } : c)) }
+  })
+}
+
+/**
+ * 표를 고친 뒤 — 이 표에서 이어지는 다음 표들(같은 조 안, 첫 번호 = 앞 표 끝 번호 + 1)의 번호도 함께 민다.
+ * 제38조 징계 기준표는 표 세 개에 항 1~64가 이어진다.
+ * @returns {{ nodes: object[], shifted: number, delta: number }} shifted = 함께 민 표 수
+ */
+export function applyTableEdit(nodes, tableId, rows) {
+  const i = nodes.findIndex((n) => n.id === tableId)
+  if (i < 0) return { nodes, shifted: 0, delta: 0 }
+  const before = tableNumbers(nodes[i].rows); const after = tableNumbers(rows)
+  const out = nodes.map((n) => (n.id === tableId ? { ...n, rows } : n))
+  const delta = before.length && after.length ? after[after.length - 1] - before[before.length - 1] : 0
+  if (!delta) return { nodes: out, shifted: 0, delta: 0 }
+  // 같은 조(가장 가까운 조 조상) 안의 뒤 표들
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const unit = (n) => { for (let p = n; p; p = byId.get(p.parent)) if (p.type === 'article') return p.id; return null }
+  const home = unit(nodes[i])
+  let last = before[before.length - 1]
+  let shifted = 0
+  for (let k = i + 1; k < out.length; k++) {
+    const n = out[k]
+    if (n.type !== 'table') continue
+    if (unit(n) !== home) break
+    const ns = tableNumbers(n.rows)
+    if (!ns.length || ns[0] !== last + 1) break
+    last = ns[ns.length - 1]
+    out[k] = { ...n, rows: shiftTableNumbers(n.rows, delta) }
+    shifted++
+  }
+  return { nodes: out, shifted, delta }
 }

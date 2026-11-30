@@ -1,8 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Checkbox from '@mui/material/Checkbox'
 import Dialog from '@mui/material/Dialog'
+import FormControlLabel from '@mui/material/FormControlLabel'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
@@ -19,7 +21,7 @@ import AddIcon from '@mui/icons-material/Add'
 import RemoveIcon from '@mui/icons-material/Remove'
 import MoreVertIcon from '@mui/icons-material/MoreVert'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
-import { alignRowToNumbers, analyzeTable, cellLines, insertLine, isSplitCell, removeLine, setLine } from '@shared/lib/regulationTable'
+import { alignRowToNumbers, analyzeTable, autoNumberState, cellLines, insertLine, isSplitCell, removeLine, renumberTable, setLine, tableNumbers } from '@shared/lib/regulationTable'
 
 const LINE_H = 30
 const ROW_BORDER = '2px solid #64748b' // 원본 표의 큰 행 경계
@@ -43,11 +45,25 @@ function BlockCell({ value, onChange, bold }) {
  * 칸 합치기(병합) 모양은 그대로 둔다.
  */
 export default function TableEditor({ node, open, onClose, onSave }) {
-  const [rows, setRows] = useState(node.rows)
+  const [rows, setRawRows] = useState(node.rows)
   const [extra, setExtra] = useState({}) // 행 → 끝에 더 보일 빈 줄 수
   const [view, setView] = useState('lines')
   const [menu, setMenu] = useState(null) // { el, r }
-  useEffect(() => { if (open) { setRows(node.rows); setExtra({}) } }, [open, node.rows])
+  // 항 번호 자동 — 중간에 항목을 넣거나 빼면 아래 번호를 모두 다시 매긴다(번호가 차례대로인 표면 처음부터 켬)
+  const [autoNum, setAutoNumState] = useState(false)
+  const auto = useRef({ on: false, start: 1 })
+  useEffect(() => {
+    if (!open) return
+    const st = autoNumberState(node.rows)
+    auto.current = { on: st.ok && st.sequential, start: tableNumbers(node.rows)[0] ?? 1 }
+    setAutoNumState(auto.current.on)
+    setRawRows(node.rows); setExtra({})
+  }, [open, node.rows])
+  // 줄이 어긋나 있는 동안은 번호를 건드리지 않는다(엉뚱한 줄에 번호가 붙으므로)
+  const withNumbers = (next) => (auto.current.on && autoNumberState(next).ok ? renumberTable(next, { start: auto.current.start }) : next)
+  const setRows = (fn) => setRawRows((rs) => withNumbers(typeof fn === 'function' ? fn(rs) : fn))
+  const setAutoNum = (on) => { auto.current.on = on; setAutoNumState(on); if (on) setRawRows((rs) => withNumbers(rs)) }
+  const autoState = useMemo(() => autoNumberState(rows), [rows])
 
   // 열 종류(표시 칸·번호 칸)는 열 때 한 번 정한다 — 고치는 중에 바뀌면 칸 모양이 흔들린다
   const base = useMemo(() => analyzeTable(node.rows), [node.rows])
@@ -99,14 +115,30 @@ export default function TableEditor({ node, open, onClose, onSave }) {
   const alignedRow = (r) => alignRowToNumbers(rows[r].cells, rows[r].cells.map((_, k) => kindOf(r, k)))
   const alignRows = (list) => {
     const fixed = new Map(list.map((r) => [r, alignedRow(r)]).filter(([, c]) => c))
-    if (fixed.size) setRows((rs) => rs.map((row, i) => (fixed.has(i) ? { cells: fixed.get(i) } : row)))
+    if (!fixed.size) return
+    const next = rows.map((row, i) => (fixed.has(i) ? { cells: fixed.get(i) } : row))
+    // 줄을 다 맞췄고 번호가 차례대로면 항 번호 자동을 켠다
+    const st = autoNumberState(next)
+    if (st.ok && st.sequential) auto.current.on = true
+    setAutoNumState(auto.current.on)
+    setRows(next)
   }
   const removeRow = (r) => { setRows((rs) => rs.filter((_, i) => i !== r)); setExtra({}) }
 
   // 줄 칸 키보드 — Enter 줄 넣기, 빈 줄 Backspace 줄 빼기, ↑↓ 이동 (이 칸만 밀고 당긴다)
   const onLineKey = (e, r, k, i) => {
     const text = rows[r].cells[k].text
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && auto.current.on) {
+      // 자동 번호일 때 Enter는 행 전체에 새 항목 줄(번호·내용·표시를 함께 민다)
+      e.preventDefault()
+      insertRowLine(r, i + 1)
+      focusCell(`${r}-${k}-${i + 1}`)
+    } else if (e.key === 'Backspace' && auto.current.on && !e.currentTarget.value && i > 0 && splitCells(r).every((kk) => !(cellLines(rows[r].cells[kk].text)[i] || '').trim() || kindOf(r, kk) === 'num')) {
+      // 빈 항목 줄이면 행 전체에서 빼고 번호를 당긴다
+      e.preventDefault()
+      removeRowLine(r, i)
+      focusCell(`${r}-${k}-${i - 1}`)
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       const at = i + 1
       if (at < cellLines(text).length) setCell(r, k, insertLine(text, at))
@@ -183,9 +215,11 @@ export default function TableEditor({ node, open, onClose, onSave }) {
             <Box component="td" key={k} colSpan={c.colSpan || 1} sx={{ borderTop: top, borderLeft: CELL_BORDER, p: 0, height: LINE_H }}>
               <Box
                 component="input" data-cell={`${r}-${k}-${i}`} value={v}
+                readOnly={kind === 'num' && autoNum}
+                title={kind === 'num' && autoNum ? '항 번호 자동 — 끄면 직접 고칠 수 있습니다' : undefined}
                 onChange={(e) => setCell(r, k, setLine(c.text, i, e.target.value))}
                 onKeyDown={(e) => onLineKey(e, r, k, i)}
-                sx={{ width: '100%', boxSizing: 'border-box', border: 0, outline: 'none', bgcolor: 'transparent', px: 0.75, height: LINE_H, font: 'inherit', fontSize: 14, color: 'text.primary', textAlign: kind === 'num' ? 'center' : 'left', '&:focus': { bgcolor: '#fefce8', boxShadow: 'inset 0 0 0 2px #3b82f6' } }}
+                sx={{ width: '100%', boxSizing: 'border-box', border: 0, outline: 'none', bgcolor: 'transparent', px: 0.75, height: LINE_H, font: 'inherit', fontSize: 14, color: 'text.primary', textAlign: kind === 'num' ? 'center' : 'left', ...(kind === 'num' && autoNum ? { color: 'primary.main', fontWeight: 700 } : {}), '&:focus': { bgcolor: '#fefce8', boxShadow: 'inset 0 0 0 2px #3b82f6' } }}
               />
             </Box>
           )
@@ -218,6 +252,15 @@ export default function TableEditor({ node, open, onClose, onSave }) {
               <ToggleButton value="lines">줄 맞춤</ToggleButton>
               <ToggleButton value="cells">칸 그대로</ToggleButton>
             </ToggleButtonGroup>
+          )}
+          {lineView && (
+            <Tooltip title={autoState.ok ? '중간에 항목을 넣거나 빼면 아래 번호를 모두 다시 매깁니다. 켜져 있으면 Enter가 행 전체에 새 항목 줄을 넣습니다. 이어지는 다음 표 번호도 함께 밉니다.' : autoState.reason || ''}>
+              <FormControlLabel
+                sx={{ mr: 0 }}
+                control={<Checkbox size="small" checked={autoNum && autoState.ok} disabled={!autoState.ok && !autoNum} onChange={(e) => setAutoNum(e.target.checked)} />}
+                label={<Typography variant="body2" fontWeight={700}>항 번호 자동</Typography>}
+              />
+            </Tooltip>
           )}
           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
             {lineView

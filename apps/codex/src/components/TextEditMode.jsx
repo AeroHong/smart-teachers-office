@@ -6,7 +6,7 @@ import Chip from '@mui/material/Chip'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { alignNodes, nodesToText, textToNodes } from '@shared/lib/regulationMerge'
-import { updateNode } from '@shared/lib/regulationEdit'
+import { applyTableEdit } from '@shared/lib/regulationTable'
 import TableEditor from './TableEditor'
 
 /**
@@ -14,7 +14,7 @@ import TableEditor from './TableEditor'
  * 한 줄이 조·항·호 하나다. 칸을 벗어나면(또는 「반영」) 글을 다시 읽어 지금 조문과 짝짓는다 — 고정 id·참조·연혁은 그대로.
  * @param {{ nodes, readOnly, textOf: (node) => string, onApply: (nodes) => void }} p
  */
-export default function TextEditMode({ nodes, readOnly, textOf, onApply }) {
+export default function TextEditMode({ nodes, readOnly, textOf, onApply, onNotice }) {
   const made = useMemo(() => nodesToText(nodes, { textOf }), [nodes, textOf])
   const [text, setText] = useState(made.text)
   const [note, setNote] = useState(null)
@@ -75,7 +75,11 @@ export default function TextEditMode({ nodes, readOnly, textOf, onApply }) {
       {tableAt >= 0 && made.tables[tableAt] && (
         <TableEditor
           node={made.tables[tableAt]} open onClose={() => setTableAt(-1)}
-          onSave={(rows) => onApply(updateNode(nodes, made.tables[tableAt].id, { rows }))}
+          onSave={(rows) => {
+            const r = applyTableEdit(nodes, made.tables[tableAt].id, rows)
+            onApply(r.nodes)
+            if (r.shifted) onNotice?.(`이어지는 다음 표 ${r.shifted}개의 항 번호도 ${r.delta > 0 ? '+' : ''}${r.delta}씩 함께 고쳤습니다.`)
+          }}
         />
       )}
       {!readOnly && (

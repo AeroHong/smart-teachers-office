@@ -108,10 +108,35 @@ export async function downloadBookHwpx({ book, loadNodes, onProgress }) {
 
 // ── 신구대조표 ──────────────────────────────────────────────────
 
+/** 바뀐 말 표시 글자 모양 */
+const markChar = (s, side, strikeOld) => (!s.mark ? CHAR.cell : side === 'old' ? (strikeOld ? CHAR.cellStrike : CHAR.cellUnder) : CHAR.cellBoldUnder)
+
+/**
+ * 대조표 칸 안의 표(머리 행 + 바뀐 항목 줄) — 칸 안에 글자처럼 넣는 표(inline).
+ * 열 너비는 글 길이에 맞춘다(번호·표시 칸은 좁게).
+ */
+function sideTable(t, side, { strikeOld }) {
+  const cols = Math.max(1, ...t.header.map((r) => r.reduce((s, c) => s + (c.colSpan || 1), 0)), ...t.lines.map((x) => (x.cells || []).reduce((s, c) => s + (c.colSpan || 1), 0)))
+  const weight = Array(cols).fill(2)
+  const note = (cells, textOf) => { let c = 0; for (const cell of cells) { if ((cell.colSpan || 1) === 1 && c < cols) weight[c] = Math.max(weight[c], Math.min(24, textOf(cell).length)); c += cell.colSpan || 1 } }
+  for (const x of t.lines) if (x.cells) note(x.cells, (c) => c.segs.map((s) => s.t).join(''))
+  const sum = weight.reduce((a, b) => a + b, 0)
+  const inner = BODY_WIDTH_MM / 2 - 4
+  const widths = weight.map((w) => (w / sum) * inner)
+  const rows = [
+    ...t.header.map((r) => r.map((c) => ({ text: c.text, colSpan: c.colSpan, rowSpan: c.rowSpan, header: true }))),
+    ...t.lines.map((x) => (x.omit
+      ? [{ text: '(생  략)', colSpan: cols, header: false }]
+      : x.cells.map((c) => ({ colSpan: c.colSpan, header: false, paras: [para(c.segs.map((s) => s.t).join('').length > 4 ? ALIGN.left : ALIGN.center, c.segs.map((s) => run(markChar(s, side, strikeOld), s.t)).join('') || run(CHAR.cell, ''))] })))),
+  ]
+  return tablePara(table({ widths, rows, headerRows: t.header.length, inline: true }))
+}
+
 /** 대조표 한 칸의 문단 — 줄 목록(regulationDiff Line) */
 function sideParas(lines, side, { strikeOld }) {
   const out = []
   for (const l of lines) {
+    if (l.table) { out.push(sideTable(l.table, side, { strikeOld })); continue }
     if (l.omit) { out.push(para(ALIGN.center, run(CHAR.cell, '(생  략)'))); continue }
     if (l.note) { out.push(para(ALIGN.center, run(CHAR.cell, `<${l.note.replace(' ', '  ')}>`))); continue }
     const pad = '  '.repeat(Math.min(l.depth, 3))
@@ -119,7 +144,7 @@ function sideParas(lines, side, { strikeOld }) {
     let runs = pad ? run(CHAR.cell, pad) : ''
     const flush = () => { out.push(para(ALIGN.left, runs || run(CHAR.cell, ''))); runs = '' }
     for (const s of l.segs) {
-      const ch = !s.mark ? CHAR.cell : side === 'old' ? (strikeOld ? CHAR.cellStrike : CHAR.cellUnder) : CHAR.cellBoldUnder
+      const ch = markChar(s, side, strikeOld)
       const pieces = s.t.split('\n')
       pieces.forEach((piece, k) => {
         if (k > 0) flush()

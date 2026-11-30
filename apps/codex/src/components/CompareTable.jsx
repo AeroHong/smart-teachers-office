@@ -12,7 +12,39 @@ const markSx = {
   ins: { textDecoration: 'underline', textUnderlineOffset: '3px', color: '#1d4ed8', fontWeight: 700, bgcolor: '#dbeafe' },
 }
 
+const Segs = ({ segs }) => segs.map((s, i) => (s.mark ? <Box component="span" key={i} sx={markSx[s.mark]}>{s.t}</Box> : <span key={i}>{s.t}</span>))
+
+/** 표 — 머리 행 + 바뀐 항목 줄(안 바뀐 줄은 (생 략) 한 줄) */
+function TableLine({ l }) {
+  const { header, lines } = l.table
+  const cols = Math.max(1, ...header.map((r) => r.reduce((s, c) => s + (c.colSpan || 1), 0)), ...lines.map((x) => (x.cells || []).reduce((s, c) => s + (c.colSpan || 1), 0)))
+  const cell = { border: '1px solid #94a3b8', px: 0.5, py: 0.25, fontSize: 12.5, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'keep-all', verticalAlign: 'middle' }
+  return (
+    <Box sx={{ pl: `${Math.min(l.depth, 4) * 1}rem`, my: 0.75, overflowX: 'auto' }}>
+      <Box component="table" sx={{ borderCollapse: 'collapse', width: '100%' }}>
+        <thead>
+          {header.map((r, ri) => (
+            <tr key={ri}>{r.map((c, ci) => <Box component="th" key={ci} colSpan={c.colSpan} rowSpan={c.rowSpan} sx={{ ...cell, bgcolor: '#e2e8f0', fontWeight: 700, textAlign: 'center' }}>{c.text}</Box>)}</tr>
+          ))}
+        </thead>
+        <tbody>
+          {lines.map((x, i) => (x.omit
+            ? <tr key={i}><Box component="td" colSpan={cols} sx={{ ...cell, textAlign: 'center', color: 'text.secondary' }}>(생 략)</Box></tr>
+            : (
+              <tr key={i}>
+                {x.cells.map((c, ci) => (
+                  <Box component="td" key={ci} colSpan={c.colSpan || 1} sx={{ ...cell, textAlign: c.segs.map((s) => s.t).join('').length <= 3 ? 'center' : 'left' }}><Segs segs={c.segs} /></Box>
+                ))}
+              </tr>
+            )))}
+        </tbody>
+      </Box>
+    </Box>
+  )
+}
+
 function Line({ l }) {
+  if (l.table) return <TableLine l={l} />
   if (l.omit) return <Typography variant="body2" color="text.secondary" textAlign="center" sx={{ my: 0.5 }}>(생 략)</Typography>
   if (l.note) return <Typography variant="body2" textAlign="center" sx={{ my: 0.5, fontWeight: 700 }}>{`<${l.note}>`}</Typography>
   return (

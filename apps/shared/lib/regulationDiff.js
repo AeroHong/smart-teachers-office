@@ -8,7 +8,7 @@
  *   Line = { depth, segs: [{ t, mark?: 'del'|'ins' }] } | { omit: true } | { depth, note: '신 설'|'삭 제' }
  */
 import { ancestors, articleHeading, indexNodes, nodeLine, nodePrefix, nodeRefLabel, plainText, unitOf } from './regulationTree.js'
-import { tableLines } from './regulationTable.js'
+import { tableHeader, tableLines } from './regulationTable.js'
 
 const FIELDS = ['type', 'num', 'branch', 'title', 'text', 'date', 'deleted']
 
@@ -149,39 +149,64 @@ function mergeOrder(oldNodes, newNodes) {
 }
 
 /**
- * 표의 신구대조 — 표를 「논리 줄」(머리 행 + 큰 행 안의 항목 줄)로 펴서 줄끼리 비교한다.
- * 머리 행은 맥락으로 늘 보이고, 바뀌지 않은 줄은 (생 략)으로 접는다. 0 하나만 바꿔도 그 항목 줄만 나온다.
+ * 표의 신구대조 — 표를 「논리 줄」(머리 행 + 큰 행 안의 항목 줄)로 펴서 줄끼리 비교하고, 결과를 표 모양 그대로 담는다.
+ *   Line = { depth, table: { header: [[{ text, colSpan, rowSpan }]], lines: ({ omit: true } | { cells: [{ segs, colSpan }] })[] } }
+ * 줄 짝은 번호 칸·분류 칸을 뺀 글(행위 내용·징계 표시)로 맞춘다 — 중간에 항목을 넣어 아래 번호가 모두 밀려도
+ * 같은 항목끼리 짝이 되고, 번호만 바뀐 줄은 (생 략)으로 접는다(2026-11-30 학생생활지도 규정 제38조).
  * @returns {{ old: Line[], new: Line[] }}
  */
 export function tableDiffLines(oldRows, newRows, depth = 0) {
-  const A = tableLines(oldRows); const B = tableLines(newRows)
-  const key = (l) => l.text.replace(/\s+/g, ' ').trim()
+  const A = tableLines(oldRows).filter((l) => !l.head)
+  const B = tableLines(newRows).filter((l) => !l.head)
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim()
+  const matchKey = (l) => l.parts.map((p, k) => (l.roles[k] === 'cell' ? norm(p) : '')).join('␟')
+  const fullKey = (l) => l.parts.map((p, k) => (l.roles[k] === 'num' ? '' : norm(p))).join('␟')
   const n = A.length; const m = B.length
   const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = key(A[i]) === key(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
-  const out = { old: [], new: [] }
-  const omit = () => { for (const side of ['old', 'new']) if (!out[side][out[side].length - 1]?.omit) out[side].push({ omit: true }) }
-  let ga = []; let gb = [] // 짝 없는 줄 모음
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = matchKey(A[i]) === matchKey(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+
+  const side = { old: [], new: [] }
+  const omit = () => { for (const s of ['old', 'new']) if (!side[s][side[s].length - 1]?.omit) side[s].push({ omit: true }) }
+  const cellsOf = (l, mark) => l.parts.map((t, k) => ({ segs: t ? [{ t, ...(mark ? { mark } : {}) }] : [], colSpan: l.spans[k] }))
+  const pairCells = (a, b) => {
+    if (a.parts.length !== b.parts.length) return [cellsOf(a, 'del'), cellsOf(b, 'ins')]
+    const o = []; const w = []
+    a.parts.forEach((p, k) => {
+      if (norm(p) === norm(b.parts[k])) { o.push({ segs: p ? [{ t: p }] : [], colSpan: a.spans[k] }); w.push({ segs: b.parts[k] ? [{ t: b.parts[k] }] : [], colSpan: b.spans[k] }); return }
+      const td = tokenDiff(p, b.parts[k])
+      // 표시 칸처럼 한쪽이 비면 빈 칸 자체를 표시할 수 없어 반대쪽만 표시된다
+      o.push({ segs: td.old, colSpan: a.spans[k] }); w.push({ segs: td.new, colSpan: b.spans[k] })
+    })
+    return [o, w]
+  }
+  let ga = []; let gb = []
   const flush = () => {
     const k = Math.min(ga.length, gb.length)
-    for (let x = 0; x < k; x++) { const td = tokenDiff(ga[x].text, gb[x].text); out.old.push({ depth, segs: td.old }); out.new.push({ depth, segs: td.new }) }
-    for (const l of ga.slice(k)) out.old.push({ depth, segs: [{ t: l.text, mark: 'del' }] })
-    for (const l of gb.slice(k)) out.new.push({ depth, segs: [{ t: l.text, mark: 'ins' }] })
+    for (let x = 0; x < k; x++) { const [o, w] = pairCells(ga[x], gb[x]); side.old.push({ cells: o }); side.new.push({ cells: w }) }
+    for (const l of ga.slice(k)) side.old.push({ cells: cellsOf(l, 'del') })
+    for (const l of gb.slice(k)) side.new.push({ cells: cellsOf(l, 'ins') })
     ga = []; gb = []
   }
   let i = 0; let j = 0
   while (i < n || j < m) {
-    if (i < n && j < m && key(A[i]) === key(B[j])) {
+    if (i < n && j < m && matchKey(A[i]) === matchKey(B[j])) {
       flush()
-      if (A[i].head) { out.old.push({ depth, segs: [{ t: `[표] ${A[i].text}` }] }); out.new.push({ depth, segs: [{ t: `[표] ${B[j].text}` }] }) } else omit()
+      if (fullKey(A[i]) === fullKey(B[j])) omit() // 번호만 밀린 줄은 접는다
+      else { const [o, w] = pairCells(A[i], B[j]); side.old.push({ cells: o }); side.new.push({ cells: w }) }
       i++; j++
     } else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) ga.push(A[i++])
     else gb.push(B[j++])
   }
   flush()
-  return out
+  return {
+    old: [{ depth, table: { header: tableHeader(oldRows), lines: side.old } }],
+    new: [{ depth, table: { header: tableHeader(newRows), lines: side.new } }],
+  }
 }
-const tableWhole = (rows, depth, mark) => tableLines(rows).map((l) => ({ depth, segs: [{ t: l.head ? `[표] ${l.text}` : l.text, mark }] }))
+const tableWhole = (rows, depth, mark) => [{
+  depth,
+  table: { header: tableHeader(rows), lines: tableLines(rows).filter((l) => !l.head).map((l) => ({ cells: l.parts.map((t, k) => ({ segs: t ? [{ t, mark }] : [], colSpan: l.spans[k] })) })) },
+}]
 
 const plain = (t) => [{ t }]
 const ins = (t) => [{ t, mark: 'ins' }]
@@ -284,6 +309,11 @@ export function comparisonRows(oldNodes, newNodes, { textOf } = {}) {
 
 /** 신구대조표 줄을 글로(복사·도우미·테스트) — 지운 말은 [-…-], 넣은 말은 {+…+} */
 export function rowsToText(rows) {
-  const line = (l) => (l.omit ? '(생 략)' : l.note ? `<${l.note}>` : '  '.repeat(l.depth) + l.segs.map((s) => (s.mark === 'del' ? `[-${s.t}-]` : s.mark === 'ins' ? `{+${s.t}+}` : s.t)).join(''))
+  const segText = (segs) => segs.map((s) => (s.mark === 'del' ? `[-${s.t}-]` : s.mark === 'ins' ? `{+${s.t}+}` : s.t)).join('')
+  const tableText = (l) => [
+    ...l.table.header.map((r) => `${'  '.repeat(l.depth)}[표] ${r.map((c) => c.text).join(' | ')}`),
+    ...l.table.lines.map((x) => (x.omit ? '(생 략)' : '  '.repeat(l.depth) + x.cells.map((c) => segText(c.segs)).join(' | '))),
+  ].join('\n')
+  const line = (l) => (l.omit ? '(생 략)' : l.note ? `<${l.note}>` : l.table ? tableText(l) : '  '.repeat(l.depth) + segText(l.segs))
   return rows.map((r) => `■ ${r.label}\n[현행]\n${r.old.map(line).join('\n')}\n[개정안]\n${r.new.map(line).join('\n')}`).join('\n\n')
 }

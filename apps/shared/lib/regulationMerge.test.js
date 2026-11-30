@@ -128,6 +128,20 @@ test('신구대조표: 표는 바뀐 항목 줄만 나온다(제38조 모양)', 
   const art = { id: 'a', parent: null, type: 'article', num: '38', title: '징계의 기준', text: '' }
   const out = rowsToText(comparisonRows([art, { id: 't', parent: 'a', type: 'table', rows: rows('0\n0\n0') }], [art, { id: 't', parent: 'a', type: 'table', rows: rows('0\n\n0') }]))
   assert.match(out, /\[표\] 구분 \| 항 \| 행 위 내 용 \| 징계 종류/)
-  assert.match(out, /수업 \| 25 \| 태도 불량 \|\[- 0 -\]\| 0/)
+  assert.match(out, /수업 \| 25 \| 태도 불량 \| \[-0-\] \| 0/)
   assert.doesNotMatch(out, /24 \| 늦는 학생/) // 안 바뀐 줄은 (생 략)
+})
+
+test('신구대조표: 표 중간에 항목을 넣어 아래 번호가 모두 밀려도 새 항목·고친 줄만 나온다', async () => {
+  const { comparisonRows, rowsToText } = await import('./regulationDiff.js')
+  const head = { cells: [{ text: '구분' }, { text: '항' }, { text: '행위' }, { text: '봉사' }] }
+  const row = (cat, nums, texts, marks) => ({ cells: [{ text: cat }, { text: nums.join('\n') }, { text: texts.join('\n') }, { text: marks.join('\n') }] })
+  const art = { id: 'a', parent: null, type: 'article', num: '38', title: '징계', text: '' }
+  const before = [art, { id: 't', parent: 'a', type: 'table', rows: [head, row('수업', ['1', '2', '3'], ['늦음', '부정행위', '거부'], ['0', '0', '0']), row('근태', ['4', '5'], ['지각', '결석'], ['0', '0'])] }]
+  const after = [art, { id: 't', parent: 'a', type: 'table', rows: [head, row('수업', ['1', '2', '3', '4'], ['늦음', '부정행위(소지 포함)', '스마트기기 부정행위', '거부'], ['0', '0', '0', '0']), row('근태', ['5', '6'], ['지각', '결석'], ['0', '0'])] }]
+  const out = rowsToText(comparisonRows(before, after))
+  assert.match(out, /\{\+스마트기기 부정행위\+\}/)
+  assert.match(out, /부정행위\{\+\(소지 포함\)\+\}/)
+  assert.doesNotMatch(out, /거부/) // 3 → 4로 번호만 밀린 줄은 (생 략)
+  assert.doesNotMatch(out, /지각/) // 다음 분류도 번호만 밀림
 })

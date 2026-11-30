@@ -58,7 +58,7 @@ let tableSeq = 0
  * 병합으로 가려진 칸은 셀을 넣지 않는다(HTML 표와 같다). 열 주소(colAddr)는 여기서 병합을 따져 매긴다.
  * @param {{ widths: number[] (mm), rows: object[][], headerRows?: number }} t
  */
-export function table({ widths, rows, headerRows = 1 }) {
+export function table({ widths, rows, headerRows = 1, inline = false }) {
   const cols = widths.length
   const taken = [] // taken[r][c] — 위쪽 셀의 rowSpan이 차지한 칸
   const body = rows.map((cells, r) => {
@@ -85,7 +85,8 @@ export function table({ widths, rows, headerRows = 1 }) {
   tableSeq = (tableSeq + 1) % 1000
   return `<hp:tbl id="${1000000001 + tableSeq}" zOrder="${tableSeq}" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="TABLE" repeatHeader="1" rowCnt="${rows.length}" colCnt="${cols}" cellSpacing="0" borderFillIDRef="3" noAdjust="0">`
     + `<hp:sz width="${totalW}" widthRelTo="ABSOLUTE" height="${1700 * rows.length}" heightRelTo="ABSOLUTE" protect="0"/>`
-    + '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>'
+    // inline(글자처럼 취급)은 표 칸 안에 넣는 표(신구대조표 안 표)용 — 바깥 표가 쪽을 넘긴다
+    + `<hp:pos treatAsChar="${inline ? 1 : 0}" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>`
     + '<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="283" right="283" top="170" bottom="170"/>'
     + body + '</hp:tbl>'
 }

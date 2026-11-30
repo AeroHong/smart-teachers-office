@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alignRowToNumbers, analyzeTable, cellLines, insertLine, isSplitCell, removeLine, setLine, tableLines } from './regulationTable.js'
+import { alignRowToNumbers, analyzeTable, applyTableEdit, autoNumberState, cellLines, insertLine, isSplitCell, removeLine, renumberTable, setLine, tableLines } from './regulationTable.js'
 
 // 학생생활지도 규정 제38조 징계 기준표 모양(줄인 것)
 const T38 = [
@@ -62,4 +62,29 @@ test('표 논리 줄 — 머리 행 + 펼친 줄(분류 칸은 줄마다)', () =
   assert.equal(lines[0].head, true)
   assert.equal(lines[2].text, '예절 | 1 | 예의가 바르지 못한 학생 | 0 | 0 | 0')
   assert.equal(lines[3].text, '예절 | 2 | 용의가 바르지 못한 학생 | 0 |  | ')
+})
+
+test('항 번호 자동 매기기 — 중간에 넣으면 아래가 모두 밀리고, 이어지는 다음 표도 함께', () => {
+  const tbl = (nums, texts) => [
+    { cells: [{ text: '구분' }, { text: '항' }, { text: '내용' }, { text: '봉사' }] },
+    { cells: [{ text: '예절' }, { text: nums }, { text: texts }, { text: texts.split('\n').map((t) => (t ? '0' : '')).join('\n') }] },
+  ]
+  // 2번 다음에 새 항목(번호 칸은 비움)을 넣었다
+  const t1 = tbl('1\n2\n\n3', '가\n나\n새 항목\n다')
+  assert.equal(autoNumberState(tbl('1\n2\n3', '가\n나\n다')).sequential, true)
+  const fixed = renumberTable(t1)
+  assert.equal(fixed[1].cells[1].text, '1\n2\n3\n4')
+  // 내용이 두 줄로 넘어간 빈 줄은 번호를 건너뛴다
+  assert.equal(renumberTable(tbl('1\n\n2', '가\n\n나'))[1].cells[1].text, '1\n\n2')
+  // 다음 표(4~5)는 하나씩 밀린다, 그 다음 표가 이어지지 않으면 멈춘다
+  const art = { id: 'a', parent: null, type: 'article', num: '38' }
+  const nodes = [art,
+    { id: 't1', parent: 'a', type: 'table', rows: tbl('1\n2\n3', '가\n나\n다') },
+    { id: 't2', parent: 'a', type: 'table', rows: tbl('4\n5', '라\n마') },
+    { id: 't3', parent: 'a', type: 'table', rows: tbl('1\n2', '딴\n표') }]
+  const r = applyTableEdit(nodes, 't1', fixed)
+  assert.equal(r.delta, 1)
+  assert.equal(r.shifted, 1)
+  assert.equal(r.nodes[2].rows[1].cells[1].text, '5\n6')
+  assert.equal(r.nodes[3].rows[1].cells[1].text, '1\n2')
 })

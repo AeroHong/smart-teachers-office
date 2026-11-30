@@ -27,6 +27,7 @@ import {
   convertPlainRefs, insertAfter, insertChild, markDeleted, moveNode, newBranchArticle, newNode, removeNode, updateNode,
 } from '@shared/lib/regulationEdit'
 import { alignUpload } from '@shared/lib/regulationMerge'
+import { applyTableEdit } from '@shared/lib/regulationTable'
 import { REF_TOKEN, indexNodes, refToken, renumber } from '@shared/lib/regulationTree'
 import { childrenOf, dependentsOf } from '@shared/lib/regulationHierarchy'
 import { useAuth } from '@shared/contexts/AuthContext'
@@ -184,7 +185,13 @@ export default function AmendmentEditor() {
   const downloadDraft = () => downloadRegulationHwpx({ title: amd.regTitle, version: { nodes: draft.nodes }, history: [], regId, book, loadNodes }).catch((e) => setErr(e.message))
 
   const setNodes = (fn) => setDraft((d) => ({ ...d, nodes: fn(d.nodes) }))
-  const onChange = useCallback((nid, patch) => setNodes((ns) => updateNode(ns, nid, patch)), [])
+  const onChange = useCallback((nid, patch) => setNodes((ns) => {
+    if (!patch.rows) return updateNode(ns, nid, patch)
+    // 표 — 이어지는 다음 표(제38조처럼 항 번호가 표 여러 개에 이어짐)의 번호도 함께 민다
+    const r = applyTableEdit(ns, nid, patch.rows)
+    if (r.shifted) queueMicrotask(() => setMsg(`이어지는 다음 표 ${r.shifted}개의 항 번호도 ${r.delta > 0 ? '+' : ''}${r.delta}씩 함께 고쳤습니다.`))
+    return r.nodes
+  }), [])
   const onAction = useCallback((a, nid, arg) => setNodes((ns) => {
     const node = ns.find((n) => n.id === nid)
     switch (a) {
@@ -335,7 +342,7 @@ export default function AmendmentEditor() {
       )}
       {tab === 0 && mode === 'text' && (
         <Paper variant="outlined" sx={{ p: 1.5 }}>
-          <TextEditMode nodes={draft.nodes} readOnly={readOnly} textOf={plainOf} onApply={(next) => setNodes(() => next)} />
+          <TextEditMode nodes={draft.nodes} readOnly={readOnly} textOf={plainOf} onApply={(next) => setNodes(() => next)} onNotice={setMsg} />
         </Paper>
       )}
       {tab === 0 && mode === 'rows' && (
