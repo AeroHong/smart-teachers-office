@@ -135,3 +135,29 @@ export function alignRowToNumbers(cells, kinds) {
   })
   return changed ? out : null
 }
+
+/**
+ * 표를 「논리 줄」로 — 신구대조표·비교용. 머리 행은 한 줄씩, 큰 행은 펼친 줄마다 한 줄(분류 칸은 줄마다 붙여 맥락을 남긴다).
+ * 예: 「수업 | 29 | 시험을 거부한 학생 |  | 0 | 0 | 0 | 0」
+ * @returns {{ text: string, head: boolean }[]}
+ */
+export function tableLines(rows) {
+  const a = analyzeTable(rows || [])
+  const out = []
+  ;(rows || []).forEach((row, r) => {
+    const cells = row.cells || []
+    if (r < a.headerRows) {
+      out.push({ head: true, text: cells.map((c) => cellLines(c.text).join(' ').trim()).join(' | ') })
+      return
+    }
+    const n = a.rowLines[r]
+    for (let i = 0; i < n; i++) {
+      const parts = cells.map((c, k) => {
+        const kind = a.pos[r][k].colSpan > 1 ? 'text' : a.colKind[a.pos[r][k].col]
+        return isSplitCell(c.text, kind, n) ? (cellLines(c.text)[i] ?? '').trim() : cellLines(c.text).join(' ').trim()
+      })
+      out.push({ head: false, text: parts.join(' | ') })
+    }
+  })
+  return out
+}

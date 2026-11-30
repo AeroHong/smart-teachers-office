@@ -117,3 +117,17 @@ test('사이에 호를 끼워 넣으면 그 호만 추가, 밀린 호는 번호�
   assert.equal(d.added.length, 1)
   assert.match(nodes.find((x) => x.id === d.added[0]).text, /^시험지 배부 전/)
 })
+
+test('신구대조표: 표는 바뀐 항목 줄만 나온다(제38조 모양)', async () => {
+  const { comparisonRows, rowsToText } = await import('./regulationDiff.js')
+  const rows = (marks) => [
+    { cells: [{ text: '구분', rowSpan: 2 }, { text: '항', rowSpan: 2 }, { text: '행 위 내 용', rowSpan: 2 }, { text: '징계 종류', colSpan: 2 }] },
+    { cells: [{ text: '봉사' }, { text: '퇴학' }] },
+    { cells: [{ text: '수업' }, { text: '24\n25\n26' }, { text: '늦는 학생\n태도 불량\n시험 거부' }, { text: marks }, { text: '0\n0\n0' }] },
+  ]
+  const art = { id: 'a', parent: null, type: 'article', num: '38', title: '징계의 기준', text: '' }
+  const out = rowsToText(comparisonRows([art, { id: 't', parent: 'a', type: 'table', rows: rows('0\n0\n0') }], [art, { id: 't', parent: 'a', type: 'table', rows: rows('0\n\n0') }]))
+  assert.match(out, /\[표\] 구분 \| 항 \| 행 위 내 용 \| 징계 종류/)
+  assert.match(out, /수업 \| 25 \| 태도 불량 \|\[- 0 -\]\| 0/)
+  assert.doesNotMatch(out, /24 \| 늦는 학생/) // 안 바뀐 줄은 (생 략)
+})

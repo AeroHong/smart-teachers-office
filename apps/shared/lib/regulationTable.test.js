@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alignRowToNumbers, analyzeTable, cellLines, insertLine, isSplitCell, removeLine, setLine } from './regulationTable.js'
+import { alignRowToNumbers, analyzeTable, cellLines, insertLine, isSplitCell, removeLine, setLine, tableLines } from './regulationTable.js'
 
 // 학생생활지도 규정 제38조 징계 기준표 모양(줄인 것)
 const T38 = [
@@ -54,4 +54,12 @@ test('번호에 맞추기 — 번호 칸 빈 줄 자리에 내용 칸도 빈 줄
   assert.equal(out[2].text, '가\n나\n다\n\n라')
   assert.equal(out[3].text, row[3].text) // 표시 칸은 그대로
   assert.equal(alignRowToNumbers(T38[2].cells, ['text', 'num', 'text', 'mark', 'mark', 'mark']), null) // 이미 맞음
+})
+
+test('표 논리 줄 — 머리 행 + 펼친 줄(분류 칸은 줄마다)', () => {
+  const lines = tableLines(T38)
+  assert.equal(lines[0].text, '구분 | 항 | 행 위 내 용 | 징계 종류')
+  assert.equal(lines[0].head, true)
+  assert.equal(lines[2].text, '예절 | 1 | 예의가 바르지 못한 학생 | 0 | 0 | 0')
+  assert.equal(lines[3].text, '예절 | 2 | 용의가 바르지 못한 학생 | 0 |  | ')
 })

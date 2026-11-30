@@ -8,6 +8,7 @@
  *   Line = { depth, segs: [{ t, mark?: 'del'|'ins' }] } | { omit: true } | { depth, note: '신 설'|'삭 제' }
  */
 import { ancestors, articleHeading, indexNodes, nodeLine, nodePrefix, nodeRefLabel, plainText, unitOf } from './regulationTree.js'
+import { tableLines } from './regulationTable.js'
 
 const FIELDS = ['type', 'num', 'branch', 'title', 'text', 'date', 'deleted']
 
@@ -147,6 +148,41 @@ function mergeOrder(oldNodes, newNodes) {
   return out
 }
 
+/**
+ * 표의 신구대조 — 표를 「논리 줄」(머리 행 + 큰 행 안의 항목 줄)로 펴서 줄끼리 비교한다.
+ * 머리 행은 맥락으로 늘 보이고, 바뀌지 않은 줄은 (생 략)으로 접는다. 0 하나만 바꿔도 그 항목 줄만 나온다.
+ * @returns {{ old: Line[], new: Line[] }}
+ */
+export function tableDiffLines(oldRows, newRows, depth = 0) {
+  const A = tableLines(oldRows); const B = tableLines(newRows)
+  const key = (l) => l.text.replace(/\s+/g, ' ').trim()
+  const n = A.length; const m = B.length
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = key(A[i]) === key(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+  const out = { old: [], new: [] }
+  const omit = () => { for (const side of ['old', 'new']) if (!out[side][out[side].length - 1]?.omit) out[side].push({ omit: true }) }
+  let ga = []; let gb = [] // 짝 없는 줄 모음
+  const flush = () => {
+    const k = Math.min(ga.length, gb.length)
+    for (let x = 0; x < k; x++) { const td = tokenDiff(ga[x].text, gb[x].text); out.old.push({ depth, segs: td.old }); out.new.push({ depth, segs: td.new }) }
+    for (const l of ga.slice(k)) out.old.push({ depth, segs: [{ t: l.text, mark: 'del' }] })
+    for (const l of gb.slice(k)) out.new.push({ depth, segs: [{ t: l.text, mark: 'ins' }] })
+    ga = []; gb = []
+  }
+  let i = 0; let j = 0
+  while (i < n || j < m) {
+    if (i < n && j < m && key(A[i]) === key(B[j])) {
+      flush()
+      if (A[i].head) { out.old.push({ depth, segs: [{ t: `[표] ${A[i].text}` }] }); out.new.push({ depth, segs: [{ t: `[표] ${B[j].text}` }] }) } else omit()
+      i++; j++
+    } else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) ga.push(A[i++])
+    else gb.push(B[j++])
+  }
+  flush()
+  return out
+}
+const tableWhole = (rows, depth, mark) => tableLines(rows).map((l) => ({ depth, segs: [{ t: l.head ? `[표] ${l.text}` : l.text, mark }] }))
+
 const plain = (t) => [{ t }]
 const ins = (t) => [{ t, mark: 'ins' }]
 const del = (t) => [{ t, mark: 'del' }]
@@ -198,11 +234,11 @@ export function comparisonRows(oldNodes, newNodes, { textOf } = {}) {
 
     if (headStatus === 'added') {
       row.old.push({ depth: 0, note: '신 설' })
-      for (const id of ids) if (newIdx.has(id)) row.new.push({ depth: depthIn(id, unitId), segs: ins(lineNew(newIdx.get(id))) })
+      for (const id of ids) if (newIdx.has(id)) { const x = newIdx.get(id); if (x.type === 'table') row.new.push(...tableWhole(x.rows, depthIn(id, unitId), 'ins')); else row.new.push({ depth: depthIn(id, unitId), segs: ins(lineNew(x)) }) }
       rows.push(row); continue
     }
     if (headStatus === 'deleted') {
-      for (const id of ids) if (oldIdx.has(id)) row.old.push({ depth: depthIn(id, unitId), segs: del(lineOld(oldIdx.get(id))) })
+      for (const id of ids) if (oldIdx.has(id)) { const x = oldIdx.get(id); if (x.type === 'table') row.old.push(...tableWhole(x.rows, depthIn(id, unitId), 'del')); else row.old.push({ depth: depthIn(id, unitId), segs: del(lineOld(x)) }) }
       row.new.push({ depth: 0, note: '삭 제' })
       rows.push(row); continue
     }
@@ -220,14 +256,20 @@ export function comparisonRows(oldNodes, newNodes, { textOf } = {}) {
         } else { omit('old'); omit('new') }
         continue
       }
-      if (st === 'modified') {
+      if (st === 'modified' && o.type === 'table' && n.type === 'table') {
+        const td = tableDiffLines(o.rows, n.rows, depth)
+        row.old.push(...td.old)
+        row.new.push(...td.new)
+      } else if (st === 'modified') {
         const td = tokenDiff(lineOld(o), lineNew(n))
         row.old.push({ depth, segs: td.old })
         row.new.push({ depth, segs: td.new })
       } else if (st === 'added') {
-        row.new.push({ depth, segs: ins(lineNew(n)) })
+        if (n.type === 'table') row.new.push(...tableWhole(n.rows, depth, 'ins'))
+        else row.new.push({ depth, segs: ins(lineNew(n)) })
       } else if (st === 'deleted') {
-        row.old.push({ depth, segs: del(lineOld(o)) })
+        if (o.type === 'table') row.old.push(...tableWhole(o.rows, depth, 'del'))
+        else row.old.push({ depth, segs: del(lineOld(o)) })
         row.new.push({ depth, segs: [{ t: `${nodePrefix(o)} ` }, { t: '<삭 제>', mark: 'ins' }] })
       } else if (st === 'keepDeleted') {
         row.old.push({ depth, segs: del(lineOld(o)) })
