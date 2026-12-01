@@ -164,6 +164,7 @@ export const COL = {
   // 기능별 업무 담당자 — ID: uid. evaluationPlanManagers와 같은 "존재 = 담당자" 패턴이지만
   // 기능(학적·고사·결시·선택과목)이 여럿이라 컬렉션을 나누지 않고 roles[] 필드로 구분한다.
   STUDENT_HUB_MANAGERS: 'studentHubManagers',
+  EXAM_GUIDES: 'examGuides',                       // 시험 안내·Q&A 공개 페이지(/exam-guide) + qna/{id} — 누구나 읽기, 고사 담당 쓰기
   // 고사 — auto-ID + year·semester 필드. 하위에 seatings/{grade}, absences/{absenceId(...)}
   EXAMS: 'exams',
   EXAM_SEATINGS: 'seatings',                 // exams/{id}/seatings/{grade} — 학년당 1문서

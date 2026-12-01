@@ -2162,3 +2162,45 @@ test('[무선 점검] 남의 기기 기록은 덮어쓰지 못하고, 본부 처
   await assertFails(setDoc(rfDoc(as(B), 'rfReviews', 'r2'), { checked: true, memo: '', by: { uid: A, name: 'A' }, at: serverTimestamp() }))
   await assertFails(setDoc(rfDoc(anon(), 'rfReviews', 'r3'), { checked: true, memo: '', by: { uid: 'x', name: '' }, at: serverTimestamp() }))
 })
+
+// ── 시험 안내·Q&A 공개 페이지(/exam-guide) ─────────────────────
+// C: 고사 담당(exam) / B: 아무 역할 없는 교사 / 비로그인: 학생·학부모
+async function seedExamGuide() {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore()
+    await setDoc(doc(db, ...path('studentHubManagers', C)), { roles: ['exam'] })
+    await setDoc(doc(db, ...path('examGuides', 'g1')), { title: '기말고사 안내', intro: '', sections: [], updatedBy: C, updatedByName: 'C', updatedAt: serverTimestamp() })
+    await setDoc(doc(db, ...path('examGuides', 'g1', 'qna', 'q1')), { category: '필기구', q: '샤프?', a: '금지', order: 10, updatedBy: C, updatedByName: 'C', updatedAt: serverTimestamp() })
+  })
+}
+const guideDoc = (db) => doc(db, ...path('examGuides', 'g1'))
+const qnaDoc = (db, id = 'q1') => doc(db, ...path('examGuides', 'g1', 'qna', id))
+const guideData = (uid, over = {}) => ({ title: '안내', intro: '', sections: [{ id: 's1', title: '시간표', body: '' }], updatedBy: uid, updatedByName: 'x', updatedAt: serverTimestamp(), ...over })
+const qnaData = (uid, over = {}) => ({ category: '가방', q: '가방은?', a: '복도', order: 20, updatedBy: uid, updatedByName: 'x', updatedAt: serverTimestamp(), ...over })
+
+test('[시험 안내] 로그인 없이 안내와 Q&A를 읽는다', async () => {
+  await seedExamGuide()
+  await assertSucceeds(getDoc(guideDoc(anon())))
+  await assertSucceeds(getDocs(collection(anon(), ...path('examGuides', 'g1', 'qna'))))
+})
+
+test('[시험 안내] 고사 담당·관리자만 쓰고, 일반 교사·비로그인은 못 쓴다', async () => {
+  await seedExamGuide()
+  await assertSucceeds(setDoc(guideDoc(as(C)), guideData(C)))
+  await assertSucceeds(setDoc(guideDoc(as(ADMIN)), guideData(ADMIN)))
+  await assertFails(setDoc(guideDoc(as(B)), guideData(B)))
+  await assertFails(setDoc(guideDoc(anon()), guideData('x')))
+  await assertSucceeds(setDoc(qnaDoc(as(C), 'q2'), qnaData(C)))
+  await assertFails(setDoc(qnaDoc(as(B), 'q3'), qnaData(B)))
+  await assertFails(setDoc(qnaDoc(anon(), 'q4'), qnaData('x')))
+  await assertFails(deleteDoc(qnaDoc(as(B))))
+  await assertSucceeds(deleteDoc(qnaDoc(as(C))))
+})
+
+test('[시험 안내] 쓴 사람은 본인, 정해진 필드만', async () => {
+  await seedExamGuide()
+  await assertFails(setDoc(guideDoc(as(C)), guideData(ADMIN)))
+  await assertFails(setDoc(guideDoc(as(C)), guideData(C, { extra: 1 })))
+  await assertFails(setDoc(qnaDoc(as(C), 'q5'), qnaData(C, { order: '1' })))
+  await assertFails(setDoc(qnaDoc(as(C), 'q6'), qnaData(C, { a: 'x'.repeat(4001) })))
+})

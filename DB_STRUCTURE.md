@@ -26,6 +26,7 @@
   ├─ 업무분장 dutyPlanYears/{year}/{plans,wishes} · dutyCatalog/{dutyKey}/notes
   ├─ 분반배정 sectioningProjects/{id}/versions (smart-class-flow)
   ├─ 규정집   regulationBooks · regulations/{id}/versions · regulationAmendments/{id}/log · regulationSearch (smart-codex-edu)
+  ├─ 시험 안내 examGuides/{guideId} · qna/{id} (포털 /exam-guide — 누구나 읽기)
   ├─ 성취평가 asaSubjects · asaSubmissions · asaResults · asaCutoffs ·
   │           asaNeisImports · asaPrincipalSignature · minAchievementResults
   └─ 평가계획 evaluationPlans · evaluationPlanManagers
@@ -1393,6 +1394,16 @@ ExamCore(2026-10, 고사 업무 앱 — StudentHub에서 옮김)가 저장할 �
 > 형식으로 거르면 정상 파일이 막힌다. 크기만 제한한다.
 
 ---
+
+## 시험 안내(examGuides) — 포털 `/exam-guide/{schoolId}/{guideId}` (2026-12)
+
+가정통신문 QR로 학생·학부모가 **로그인 없이** 읽는 시험 안내·Q&A 페이지. 읽기는 누구나라서 개인정보를 넣지 않는다.
+쓰기는 고사 담당(`studentHubManagers/{uid}.roles`의 `exam`)·관리자·교감 — 같은 화면의 「편집 모드」.
+
+- `examGuides/{guideId}` — `{ title, intro, sections: [{ id, title, body }], updatedBy, updatedByName, updatedAt }`
+  - `body`는 가벼운 글 형식(`## 소제목`, `- 목록`, `| 표 |`, `**굵게**`) — 해석은 `apps/shared/lib/examGuideText.js`
+  - guideId는 시험마다 하나(예: `2026-2-final`). 주소가 가정통신문 QR에 들어가므로 바꾸지 않는다
+- `examGuides/{guideId}/qna/{id}` — `{ category, q(≤1000자), a(≤4000자), order(number), updatedBy, updatedByName, updatedAt }` — 화면은 order 순, 주제(category)별로 묶음
 
 ## 주요 마이그레이션 이력
 

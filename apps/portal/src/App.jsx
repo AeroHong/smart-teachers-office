@@ -62,6 +62,9 @@ const ClassFlowLaunch     = lazy(() => import('./pages/ClassFlowLaunch'))
 const CsatDocsLaunch      = lazy(() => import('./pages/CsatDocsLaunch'))
 const CodexEduLaunch      = lazy(() => import('./pages/CodexEduLaunch'))
 
+// 시험 안내·Q&A 공개 페이지(로그인 없이, 가정통신문 QR) - lazy load
+const ExamGuidePage       = lazy(() => import('./pages/examGuide/ExamGuidePage'))
+
 // 연수 서명부 - lazy load
 const TrainingList    = lazy(() => import('./pages/training/TrainingList'))
 const TrainingCreate  = lazy(() => import('./pages/training/TrainingCreate'))
@@ -130,6 +133,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/school-setup" element={<SchoolSetup />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/exam-guide/:schoolId/:guideId" element={<ExamGuidePage />} />
           <Route path="/attendance/checkin/:schoolId/:eventId" element={<StudentCheckin />} />
 
           {/* ── 포털 (로그인만 하면 접근) ── */}

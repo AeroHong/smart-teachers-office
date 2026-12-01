@@ -1479,6 +1479,29 @@ service cloud.firestore {
         }
       }
 
+      // 시험 안내·Q&A 공개 페이지(포털 /exam-guide/{schoolId}/{guideId}, 2026-12) — DB_STRUCTURE.md 「시험 안내」
+      //  · 가정통신문 QR로 학생·학부모가 로그인 없이 읽는다 → 읽기는 누구나. 개인정보는 넣지 않는다
+      //  · 쓰기는 고사 담당(StudentHub 담당자 지정 'exam', 관리자·교감은 지정 없이). 쓴 사람은 본인
+      match /examGuides/{guideId} {
+        allow read: if true;
+        allow create, update: if hasHubRole(schoolId, 'exam') &&
+          request.resource.data.keys().hasOnly(['title', 'intro', 'sections', 'updatedBy', 'updatedByName', 'updatedAt']) &&
+          request.resource.data.title is string && request.resource.data.sections is list &&
+          request.resource.data.updatedBy == request.auth.uid;
+        allow delete: if hasHubRole(schoolId, 'exam');
+
+        match /qna/{qnaId} {
+          allow read: if true;
+          allow create, update: if hasHubRole(schoolId, 'exam') &&
+            request.resource.data.keys().hasOnly(['category', 'q', 'a', 'order', 'updatedBy', 'updatedByName', 'updatedAt']) &&
+            request.resource.data.q is string && request.resource.data.q.size() <= 1000 &&
+            request.resource.data.a is string && request.resource.data.a.size() <= 4000 &&
+            request.resource.data.order is number &&
+            request.resource.data.updatedBy == request.auth.uid;
+          allow delete: if hasHubRole(schoolId, 'exam');
+        }
+      }
+
       // 학교 규정집(smart-codex-edu, 2026-11) — DB_STRUCTURE.md 「규정집」
       //  · 열람은 교직원 전원(교장 포함). 학생·외부 공개는 나중에 별도 공개 사본(publicRegulationBooks)으로 — 이 경로는 열지 않는다
       //  · 현행본(목차·규정·버전·검색 색인)은 관리자 동급(isHubAdmin)만 쓴다 — 가져오기와 개정 확정
