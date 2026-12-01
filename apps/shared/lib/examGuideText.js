@@ -93,11 +93,18 @@ export function filterQna(items, query) {
 }
 
 /** 주제별 묶음 — 주제는 처음 나온 순서(order 순으로 정렬된 목록 기준), 주제 없으면 '기타' */
+/** 앞에 붙은 그림 글자(📅 ✏️ 등)를 뗀 이름 — 예전에 저장한 제목·주제도 같은 모양으로 보이게 */
+export function plainLabel(text) {
+  return String(text || '').replace(/^(?:[\p{Extended_Pictographic}\u2600-\u27BF\uFE0F\u200D]+\s*)+/u, '').trim()
+}
+
+const catName = (it) => plainLabel(it.category) || '기타'
+
 export function groupQna(items) {
   const groups = []
   const byName = new Map()
   for (const it of [...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
-    const name = (it.category || '').trim() || '기타'
+    const name = catName(it)
     if (!byName.has(name)) {
       const g = { category: name, items: [] }
       byName.set(name, g)
@@ -114,8 +121,8 @@ export function groupQna(items) {
  */
 export function orderForNew(items, category) {
   const sorted = [...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-  const name = (category || '').trim() || '기타'
-  const same = sorted.filter((it) => ((it.category || '').trim() || '기타') === name)
+  const name = plainLabel(category) || '기타'
+  const same = sorted.filter((it) => catName(it) === name)
   const max = sorted.length ? sorted[sorted.length - 1].order ?? 0 : 0
   if (!same.length) return max + 10
   const last = same[same.length - 1]

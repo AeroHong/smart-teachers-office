@@ -1,5 +1,5 @@
 /**
- * 시험 안내·Q&A 공개 페이지 Firestore 입출력 — DB_STRUCTURE.md 「시험 안내(examGuides)」
+ * 시험 안내·Q&A Firestore 입출력(공개 페이지·ExamCore 함께 씀) — DB_STRUCTURE.md 「시험 안내(examGuides)」
  *   schools/{schoolId}/examGuides/{guideId}            { title, intro, sections[{id,title,body}], updated* }
  *   schools/{schoolId}/examGuides/{guideId}/qna/{id}   { category, q, a, order, updated* }
  * 읽기는 누구나(로그인 없음), 쓰기는 고사 담당(StudentHub 담당자 'exam')·관리자·교감 — firestore.rules

@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterQna, groupQna, orderForNew, parseGuideText, parseInline } from './examGuideText.js'
+import { plainLabel, filterQna, groupQna, orderForNew, parseGuideText, parseInline } from './examGuideText.js'
 
 test('굵게 조각', () => {
   assert.deepEqual(parseInline('개인 샤프는 **절대 금지**입니다.'), [
@@ -51,4 +51,14 @@ test('새 Q&A는 같은 주제 끝에', () => {
   assert.equal(orderForNew(qna, '가방'), 25)
   assert.equal(orderForNew(qna, '새 주제'), 40)
   assert.equal(orderForNew([], '아무거나'), 10)
+})
+
+test('그림 글자를 뗀 이름 — 예전 주제와 새 주제가 한 묶음', () => {
+  assert.equal(plainLabel('📅 시험 시간표 (1학년)'), '시험 시간표 (1학년)')
+  assert.equal(plainLabel('⚠️ 부정행위 유형과 처리'), '부정행위 유형과 처리')
+  assert.equal(plainLabel('✏️ 필기구'), '필기구')
+  assert.equal(plainLabel('2026 기말'), '2026 기말')
+  const g = groupQna([{ id: 'a', category: '✏️ 필기구', order: 1 }, { id: 'b', category: '필기구', order: 2 }])
+  assert.equal(g.length, 1)
+  assert.equal(g[0].category, '필기구')
 })
