@@ -62,3 +62,13 @@ test('그림 글자를 뗀 이름 — 예전 주제와 새 주제가 한 묶음'
   assert.equal(g.length, 1)
   assert.equal(g[0].category, '필기구')
 })
+
+test('사진 한 줄 — 사이트 안 경로나 https만, 나머지는 글로', () => {
+  const b = parseGuideText('위 글\n![필기구 세트](/images/exam-guide/pen-kit.jpg)\n아래 글')
+  assert.deepEqual(b.map((x) => x.type), ['p', 'img', 'p'])
+  assert.deepEqual(b[1], { type: 'img', alt: '필기구 세트', src: '/images/exam-guide/pen-kit.jpg' })
+  assert.equal(parseGuideText('![a](https://x.test/a.png)')[0].type, 'img')
+  for (const bad of ['![a](javascript:alert(1))', '![a](//evil.test/a.png)', '![a](http://x.test/a.png)']) {
+    assert.equal(parseGuideText(bad)[0].type, 'p', bad)
+  }
+})

@@ -6,6 +6,7 @@
  *   - 목록 항목
  *   | 칸 | 칸 |        ← 표 (첫 줄은 머리, |---| 줄은 무시)
  *   **굵게**
+ *   ![설명](/images/사진.jpg)  ← 사진 한 줄(사이트 안 경로 /… 또는 https:// 주소만)
  *   빈 줄 = 문단 나눔
  * HTML은 해석하지 않는다(화면은 React 요소로만 그린다).
  */
@@ -26,6 +27,8 @@ export function parseInline(text) {
 }
 
 const isTableLine = (l) => l.trim().startsWith('|')
+const IMG_RE = /^!\[([^\]]*)\]\(((?:\/(?!\/)|https:\/\/)[^\s)]+)\)$/
+const isImageLine = (l) => IMG_RE.test(l.trim())
 const isRuleRow = (cells) => cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c))
 
 function splitRow(line) {
@@ -37,7 +40,7 @@ function splitRow(line) {
 
 /**
  * 글 → 블록 목록
- * @returns {Array<{type:'h',text:string}|{type:'p',lines:string[]}|{type:'ul',items:string[]}|{type:'table',head:string[],rows:string[][]}>}
+ * @returns {Array<{type:'h',text:string}|{type:'img',alt:string,src:string}|{type:'p',lines:string[]}|{type:'ul',items:string[]}|{type:'table',head:string[],rows:string[][]}>}
  */
 export function parseGuideText(text) {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n')
@@ -48,6 +51,7 @@ export function parseGuideText(text) {
     const t = line.trim()
     if (!t) { i++; continue }
     if (t.startsWith('## ')) { blocks.push({ type: 'h', text: t.slice(3).trim() }); i++; continue }
+    if (isImageLine(t)) { const [, alt, src] = t.match(IMG_RE); blocks.push({ type: 'img', alt, src }); i++; continue }
     if (isTableLine(line)) {
       const rows = []
       while (i < lines.length && isTableLine(lines[i])) {
@@ -73,7 +77,7 @@ export function parseGuideText(text) {
     while (i < lines.length) {
       const l = lines[i]
       const lt = l.trim()
-      if (!lt || lt.startsWith('## ') || isTableLine(l) || /^[-•]\s/.test(lt)) break
+      if (!lt || lt.startsWith('## ') || isTableLine(l) || isImageLine(lt) || /^[-•]\s/.test(lt)) break
       para.push(lt)
       i++
     }

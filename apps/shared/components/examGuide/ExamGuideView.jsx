@@ -43,9 +43,15 @@ function Inline({ text }) {
 }
 
 /** 가벼운 글 형식(## 소제목 · - 목록 · | 표 | · **굵게**)을 그린다 */
-function GuideText({ text }) {
+function GuideText({ text, assetBase = '' }) {
   const blocks = useMemo(() => parseGuideText(text), [text])
   return blocks.map((b, i) => {
+    if (b.type === 'img') return (
+      <Box key={i} component="figure" sx={{ m: 0, my: 1.5 }}>
+        <Box component="img" src={b.src.startsWith('/') ? `${assetBase}${b.src}` : b.src} alt={b.alt} loading="lazy"
+          sx={{ display: 'block', width: '100%', maxWidth: 560, height: 'auto', borderRadius: 1.5, border: 1, borderColor: 'divider' }} />
+      </Box>
+    )
     if (b.type === 'h') return <Typography key={i} sx={{ fontWeight: 700, mt: 2, mb: 0.5 }}>{b.text}</Typography>
     if (b.type === 'ul') return (
       <Box key={i} component="ul" sx={{ pl: 2.5, my: 1, '& li': { mb: 0.5, lineHeight: 1.7 } }}>
@@ -69,7 +75,7 @@ function GuideText({ text }) {
   })
 }
 
-const FORMAT_HELP = '## 소제목 · - 목록 · | 칸 | 칸 | 표(첫 줄은 머리) · **굵게(강조색)**'
+const FORMAT_HELP = '## 소제목 · - 목록 · | 칸 | 칸 | 표(첫 줄은 머리) · **굵게(강조색)** · ![설명](/images/…) 사진'
 
 /** 안내 본문 편집기 — 제목·소개·섹션 목록 */
 function GuideEditor({ guide, onSave, onCancel }) {
@@ -177,10 +183,11 @@ function Toc({ items, variant }) {
 }
 
 /**
- * @param {{ schoolId: string, guideId: string, embedded?: boolean, preview?: boolean, loginLink?: React.ReactNode }} props
+ * @param {{ schoolId: string, guideId: string, embedded?: boolean, preview?: boolean, loginLink?: React.ReactNode, assetBase?: string }} props
+ *   assetBase — 사진 경로(/images/…) 앞에 붙일 사이트 주소. 공개 페이지는 ''(같은 사이트), ExamCore는 포털 주소.
  *   embedded — ExamCore 안: 페이지 바탕·고정 목차 없이 본문만. preview — 저장 전 초안을 읽기 전용으로.
  */
-export default function ExamGuideView({ schoolId, guideId, embedded = false, preview: wantPreview = false, loginLink = null }) {
+export default function ExamGuideView({ schoolId, guideId, embedded = false, preview: wantPreview = false, loginLink = null, assetBase = '' }) {
   const { user } = useAuth()
   const live = useExamGuide(schoolId, guideId)
   const preview = wantPreview && live.guide === null && guideId === SEED_GUIDE_ID
@@ -230,6 +237,18 @@ export default function ExamGuideView({ schoolId, guideId, embedded = false, pre
 
   const updated = guide.updatedAt?.toDate?.()
   const sections = (guide.sections || []).map((s) => ({ ...s, label: plainLabel(s.title) || '제목 없음' }))
+  // 초안에 나중에 더한 안내(예: 필기구 세트) — 이미 만든 페이지에는 편집 모드에서 버튼으로 넣는다
+  const missingSeed = guideId === SEED_GUIDE_ID ? seedGuide.sections.filter((x) => !(guide.sections || []).some((y) => y.id === x.id)) : []
+  const addMissingSeed = () => {
+    const next = [...(guide.sections || [])]
+    for (const m of missingSeed) {
+      const before = seedGuide.sections.slice(0, seedGuide.sections.indexOf(m)).map((x) => x.id)
+      const at = next.reduce((pos, x, k) => (before.includes(x.id) ? k + 1 : pos), next.length && before.length ? 0 : next.length)
+      next.splice(at, 0, m)
+    }
+    return saveGuide(schoolId, guideId, user, { title: guide.title, intro: guide.intro, sections: next })
+      .then(() => setMsg({ type: 'success', text: `안내 ${missingSeed.length}개를 넣었어요.` })).catch(fail)
+  }
   const tocItems = [{ id: QNA_ANCHOR, label: '자주 묻는 질문' }, ...sections.map((s) => ({ id: s.id, label: s.label }))]
 
   const header = (
@@ -318,6 +337,11 @@ export default function ExamGuideView({ schoolId, guideId, embedded = false, pre
           {editing && !editingGuide && <Button size="small" startIcon={<EditIcon />} onClick={() => setEditingGuide(true)}>제목·소개·안내 고치기</Button>}
         </Paper>
       )}
+      {editing && !editingGuide && missingSeed.length > 0 && (
+        <Alert severity="info" sx={{ mb: 3 }} action={<Button color="inherit" size="small" onClick={addMissingSeed}>넣기</Button>}>
+          초안에 새로 생긴 안내가 있어요: {missingSeed.map((x) => x.title).join(', ')}
+        </Alert>
+      )}
       {preview && <Alert severity="warning" sx={{ mb: 3 }}>미리보기예요. 아직 저장되지 않은 초안입니다.</Alert>}
       {msg && <Alert severity={msg.type} onClose={() => setMsg(null)} sx={{ mb: 3 }}>{msg.text}</Alert>}
 
@@ -332,7 +356,7 @@ export default function ExamGuideView({ schoolId, guideId, embedded = false, pre
         <Box component="section" key={s.id} id={s.id} sx={{ mb: 5, scrollMarginTop: 16 }}>
           <SectionTitle>{s.label}</SectionTitle>
           <Paper variant="outlined" sx={{ px: { xs: 2, md: 3 }, py: { xs: 1, md: 1.5 } }}>
-            <GuideText text={s.body} />
+            <GuideText text={s.body} assetBase={assetBase} />
           </Paper>
         </Box>
       ))}
