@@ -1866,6 +1866,21 @@ service cloud.firestore {
         allow delete: if hasHubRole(schoolId, 'exam');
       }
 
+      // 무선 점검 — 학교의 알려진 신호(문서 ID = MAC 주소 소문자). 본부 교사가 특이사항을 「해제 · 앞으로도 자동 해제」하면 생기고,
+      // 관제 화면이 이 MAC의 특이사항을 자동으로 해제로 보인다(기록 원본은 그대로). 지우기는 고사 담당 또는 등록한 사람.
+      match /rfKnownSignals/{mac} {
+        allow read: if isSuperAdmin() || isTeacher(schoolId);
+        allow create, update: if isTeacher(schoolId) &&
+          mac.matches('^[0-9a-f]{2}(:[0-9a-f]{2}){5}$') &&
+          request.resource.data.keys().hasOnly(['bssid', 'ssid', 'reason', 'memo', 'examId', 'by', 'at']) &&
+          request.resource.data.bssid == mac &&
+          request.resource.data.reason is string && request.resource.data.reason.size() <= 40 &&
+          request.resource.data.get('ssid', '') is string && request.resource.data.get('ssid', '').size() <= 64 &&
+          request.resource.data.get('memo', '') is string && request.resource.data.get('memo', '').size() <= 300 &&
+          request.resource.data.by.uid == request.auth.uid && request.resource.data.at == request.time;
+        allow delete: if hasHubRole(schoolId, 'exam') || (isTeacher(schoolId) && resource.data.by.uid == request.auth.uid);
+      }
+
       // 조회는 교사 전체(감독·담임이 명렬표와 결시를 본다), 편집은 고사 담당자.
       match /exams/{examId} {
         allow read: if isSuperAdmin() || isTeacher(schoolId);
@@ -2014,11 +2029,12 @@ service cloud.firestore {
             request.resource.data.jpeg.size() <= 900000 && request.resource.data.uploadedAt == request.time;
           allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);
         }
-        // 본부 처리(확인 완료·메모) — 태블릿 원본과 따로. 본부에 있는 교사 누구나
+        // 본부 처리 — 기록 메모 + 특이사항별 처리(items: 상태·중요도·해제 이유·메모·처리자). 태블릿 원본과 따로. 본부에 있는 교사 누구나
         match /rfReviews/{recordId} {
           allow read: if isSuperAdmin() || isTeacher(schoolId);
           allow create, update: if isTeacher(schoolId) &&
-            request.resource.data.keys().hasOnly(['checked', 'memo', 'by', 'at']) &&
+            request.resource.data.keys().hasOnly(['checked', 'memo', 'by', 'at', 'items']) &&
+            request.resource.data.get('items', {}) is map && request.resource.data.get('items', {}).size() <= 80 &&
             request.resource.data.checked is bool && request.resource.data.memo is string && request.resource.data.memo.size() <= 500 &&
             request.resource.data.by.uid == request.auth.uid && request.resource.data.at == request.time;
           allow delete: if hasHubRole(schoolId, 'exam') || examGoneByAdmin(schoolId, examId);

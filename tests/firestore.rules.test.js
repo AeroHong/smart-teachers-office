@@ -2163,6 +2163,28 @@ test('[무선 점검] 남의 기기 기록은 덮어쓰지 못하고, 본부 처
   await assertFails(setDoc(rfDoc(anon(), 'rfReviews', 'r3'), { checked: true, memo: '', by: { uid: 'x', name: '' }, at: serverTimestamp() }))
 })
 
+test('[무선 점검] 특이사항별 처리(items)·학교의 알려진 신호(MAC)', async () => {
+  await seedRf()
+  const item = { 'newWifi|t1': { status: 'dismissed', reason: '학교 공유기', by: 'B', at: 1 } }
+  await assertSucceeds(setDoc(rfDoc(as(B), 'rfReviews'), { checked: true, memo: '', items: item, by: { uid: B, name: 'B' }, at: serverTimestamp() }))
+  await assertFails(setDoc(rfDoc(as(B), 'rfReviews', 'r2'), { checked: true, memo: '', items: 'x', by: { uid: B, name: 'B' }, at: serverTimestamp() }))
+  const mac = '00:01:42:5e:aa:01'
+  const known = (uid, extra = {}) => ({ bssid: mac, ssid: 'BROADCAST', reason: '방송·시설 장비', examId: 'e1', by: { uid, name: '' }, at: serverTimestamp(), ...extra })
+  const kref = (ctx, id = mac) => doc(ctx, ...path('rfKnownSignals', id))
+  await assertSucceeds(setDoc(kref(as(B)), known(B)))
+  await assertSucceeds(getDoc(kref(as(A))))
+  await assertFails(getDoc(kref(anon())))
+  await assertFails(setDoc(kref(as(B)), known(A))) // 남의 이름
+  await assertFails(setDoc(kref(as(B), 'AA:BB:CC:DD:EE:FF'), known(B, { bssid: 'AA:BB:CC:DD:EE:FF' }))) // 소문자 MAC만
+  await assertFails(setDoc(kref(as(B), '00:01:42:5e:aa:02'), known(B))) // 문서 ID와 다른 MAC
+  await assertFails(setDoc(kref(as(B)), known(B, { extra: 1 })))
+  await assertFails(setDoc(kref(anon()), known('x')))
+  await assertFails(deleteDoc(kref(as(A)))) // 등록하지 않은 교사
+  await assertSucceeds(deleteDoc(kref(as(B)))) // 등록한 사람
+  await assertSucceeds(setDoc(kref(as(B)), known(B)))
+  await assertSucceeds(deleteDoc(kref(as(C)))) // 고사 담당
+})
+
 // ── 시험 안내·Q&A 공개 페이지(/exam-guide) ─────────────────────
 // C: 고사 담당(exam) / B: 아무 역할 없는 교사 / 비로그인: 학생·학부모
 async function seedExamGuide() {
