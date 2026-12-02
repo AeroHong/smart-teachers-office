@@ -138,7 +138,7 @@ function addListSheet(wb, plan) {
       title: ev.title || '',
       display: eventDisplayTitle(ev),
       kind: ev.kind === '정기고사' ? `${ev.examType || ''}고사` : ev.kind,
-      grades: ev.grades?.length && ev.grades.length < 3 ? ev.grades.join(',') : '전체',
+      grades: ev.staffOnly ? '교직원' : ev.grades?.length && ev.grades.length < 3 ? ev.grades.join(',') : '전체',
       dept: ev.dept || '',
       fullDay: ev.fullDay ? 'O' : '',
       noProgress: ev.kind === '일반' && !ev.fullDay && isNoProgress(ev) ? 'O' : '',

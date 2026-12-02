@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '@shared/lib/firebase'
 import { COL, schoolPath } from '@shared/lib/schema'
-import { describeDiff, diffEvents, mergePlanData } from '@shared/lib/academicPlan'
+import { describeDiff, diffEvents, mergePlanData, sameJson } from '@shared/lib/academicPlan'
 
 /** Firestore는 undefined 필드를 거부한다 — JSON으로 한 번 걸러 쓴다 */
 const plain = (x) => JSON.parse(JSON.stringify(x))
@@ -103,7 +103,7 @@ export async function savePlan(o) {
     const m = merged ? mergePlanData(o.base, o.mine, latest) : { ...o.mine, conflicts: [] }
     const next = plain({ events: m.events || [], holidays: m.holidays || [] })
     const lines = describeDiff(diffEvents(latest.events, next.events))
-    const holidaysChanged = JSON.stringify(latest.holidays) !== JSON.stringify(next.holidays)
+    const holidaysChanged = !sameJson(latest.holidays, next.holidays)
     if (holidaysChanged) lines.push(`공휴일 목록 갱신 (${next.holidays.length}일)`)
     if (!lines.length && !o.extra) {
       return { saved: false, data: latest, revision, conflicts: m.conflicts, merged, summary: '변경 없음' }

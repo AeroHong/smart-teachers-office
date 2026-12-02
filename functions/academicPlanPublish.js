@@ -52,10 +52,11 @@ function addDays(key, n) {
 // ⚠ apps/shared/lib/academicPlan.js의 eventDisplayTitle()과 같은 결과를 내야 한다(Functions는 ESM 공용
 // 모듈을 import하지 못해 손으로 옮겼다 — 제목 형식을 고치면 두 곳을 함께 고칠 것).
 function eventDisplayTitle(ev) {
-  const hours = (ev.activities || [])
+  const hours = ev.staffOnly ? [] : (ev.activities || [])
     .filter((a) => Number(a.hours) > 0)
     .map((a) => `${a.type}${a.hours}h${a.grades?.length && a.grades.length < 3 ? `(${a.grades.join(',')})` : ''}`)
-  const grade = ev.grades?.length && ev.grades.length < 3 ? `(${ev.grades.join(',')})` : ''
+  // 교직원만 해당하는 일정(신학년 집중 준비기간 등)은 '(교직원)'
+  const grade = ev.staffOnly ? '(교직원)' : ev.grades?.length && ev.grades.length < 3 ? `(${ev.grades.join(',')})` : ''
   let title = ev.title || ''
   if (ev.kind === '요일교체' && Number.isInteger(ev.weekdaySwap)) {
     const w = `${'월화수목금'[ev.weekdaySwap]}요일`

@@ -14,6 +14,7 @@
  *   id, date, endDate?(포함), title
  *   kind       EVENT_KINDS 중 하나
  *   grades     [1,2,3]           대상 학년. 비거나 없으면 전 학년
+ *   staffOnly? true              교직원만 해당(신학년 집중 준비기간 등) — 어느 학년에도 걸리지 않아 수업일수·시수에 영향 없음
  *   dept?      관련 부서
  *   fullDay    boolean           전일행사(실수업일에서 뺀다)
  *   examType?  '중간' | '기말'   kind가 정기고사일 때
@@ -98,6 +99,21 @@ export function yearRange(year) {
   return { start, end }
 }
 
+// ── 비교 ────────────────────────────────────────────────────────────
+
+/**
+ * 키 순서와 상관없는 JSON — Firestore에서 읽은 객체는 필드가 알파벳순으로 오고, 화면에서 만든 객체는 만든 순서라
+ * JSON.stringify를 그대로 비교하면 내용이 같아도 다르다고 나온다(동시 편집 병합이 가짜 충돌을 내던 원인).
+ * undefined 필드는 Firestore에 저장되지 않으므로 없는 것으로 본다.
+ */
+export function stableJson(x) {
+  return JSON.stringify(x ?? null, (_, v) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]))
+    : v))
+}
+
+export const sameJson = (a, b) => stableJson(a) === stableJson(b)
+
 // ── 일정 ────────────────────────────────────────────────────────────
 
 export function eventDates(ev) {
@@ -107,6 +123,7 @@ export function eventDates(ev) {
 }
 
 export function appliesTo(ev, grade) {
+  if (ev?.staffOnly) return false
   return !Array.isArray(ev?.grades) || ev.grades.length === 0 || ev.grades.includes(grade)
 }
 
@@ -272,7 +289,7 @@ export function computeStats(plan) {
       if (firstMid) countActual(rg.start, addDays(firstMid, -1), s.beforeMid)
       if (lastMid && firstFinal && lastMid < firstFinal) countActual(addDays(lastMid, 1), addDays(firstFinal, -1), s.between)
       for (const ev of plan?.events || []) {
-        if (!isDateKey(ev.date) || ev.date < rg.start || ev.date > rg.end) continue
+        if (ev.staffOnly || !isDateKey(ev.date) || ev.date < rg.start || ev.date > rg.end) continue
         for (const a of ev.activities || []) {
           if (!ACTIVITY_TYPES.includes(a.type)) continue
           const target = Array.isArray(a.grades) && a.grades.length ? a.grades : (ev.grades?.length ? ev.grades : GRADES)
@@ -590,12 +607,17 @@ export function eventTitle(ev) {
   return title.includes(w) ? title : `${title}(${w} 수업)`
 }
 
+/** 일정 이름 뒤에 붙이는 대상 — 교직원만이면 '(교직원)', 일부 학년이면 '(1,2)', 전 학년이면 '' */
+export function eventGradeSuffix(ev) {
+  if (ev?.staffOnly) return '(교직원)'
+  return ev?.grades?.length && ev.grades.length < 3 ? `(${ev.grades.join(',')})` : ''
+}
+
 export function eventDisplayTitle(ev) {
-  const hours = (ev.activities || [])
+  const hours = ev.staffOnly ? [] : (ev.activities || [])
     .filter((a) => Number(a.hours) > 0)
     .map((a) => `${a.type}${a.hours}h${a.grades?.length && a.grades.length < 3 ? `(${a.grades.join(',')})` : ''}`)
-  const grade = ev.grades?.length && ev.grades.length < 3 ? `(${ev.grades.join(',')})` : ''
-  return [...hours, `${eventTitle(ev)}${grade}`].filter((s) => s.trim()).join(' ')
+  return [...hours, `${eventTitle(ev)}${eventGradeSuffix(ev)}`].filter((s) => s.trim()).join(' ')
 }
 
 /**
@@ -613,7 +635,7 @@ export function diffEvents(before = [], after = []) {
     if (!p) continue
     if (p.date !== e.date || (p.endDate || null) !== (e.endDate || null)) out.moved.push({ before: p, after: e })
     const fields = Object.keys(FIELD_LABEL)
-      .filter((f) => JSON.stringify(p[f] ?? null) !== JSON.stringify(e[f] ?? null))
+      .filter((f) => !sameJson(p[f], e[f]))
     if (fields.length) out.changed.push({ before: p, after: e, fields })
   }
   return out
@@ -621,7 +643,7 @@ export function diffEvents(before = [], after = []) {
 
 /** 수정 기록에 쓰는 필드 이름 — 여기 있는 필드가 바뀌어야 '수정'으로 잡힌다 */
 const FIELD_LABEL = {
-  title: '이름', kind: '유형', grades: '대상 학년', dept: '관련 부서', fullDay: '전일행사', examType: '고사 구분',
+  title: '이름', kind: '유형', grades: '대상 학년', staffOnly: '교직원만', dept: '관련 부서', fullDay: '전일행사', examType: '고사 구분',
   weekdaySwap: '요일 교체', activities: '시수', note: '메모', spanDays: '기간', noProgress: '진도 없음', frame: '주요 일정', unlocked: '잠금',
 }
 
@@ -644,7 +666,6 @@ export function describeDiff(diff) {
 
 // ── 동시 편집 병합 ──────────────────────────────────────────────────
 
-const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /**
  * 내가 연 뒤 다른 사람이 먼저 저장했을 때: 최신본(latest) 위에 내 변경(base → mine)을 일정 하나 단위로 다시 얹는다.

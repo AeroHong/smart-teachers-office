@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   addDays, buildWeekRows, classifyDay, computeStats, describeDiff, diffEvents, eventDisplayTitle,
-  isTrayEvent, makeContext, mondayIndex, placeTrayEvent, rollEventsToNextYear, rowsForSemester, semesterRanges, shiftEvent,
+  isTrayEvent, makeContext, mergePlanData, sameJson, appliesTo, eventGradeSuffix, mondayIndex, placeTrayEvent, rollEventsToNextYear, rowsForSemester, semesterRanges, shiftEvent,
   unscheduleEvent, isNoProgress, eventsToCards, neisRowsToEvents, splitExamEvent, importPrevCards, mergeDeptColors, sameWeekdayNextYear, addConfirmation, currentConfirmation, isEventLocked, markFrameEvents, planStage, relockEvents,
 } from './academicPlan.js'
 import { plan2026 } from './academicPlan.fixture2026.js'
@@ -309,4 +309,56 @@ test('정기고사 기간 → 날마다 하나씩(주말·공휴일 건너뜀)',
   // 나이스 가져오기도 시험은 합치지 않는다
   const rows = ['2026-04-24', '2026-04-27'].map((date) => ({ date, name: '중간고사', grades: [1, 2, 3], off: '' }))
   assert.equal(neisRowsToEvents(rows).length, 2)
+})
+
+// Firestore에서 읽은 객체는 필드가 알파벳순 — 화면에서 만든 객체와 순서만 다를 때
+const sortKeys = (o) => (Array.isArray(o) ? o.map(sortKeys)
+  : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sortKeys(o[k])])) : o)
+
+test('동시 편집 병합 — 필드 순서만 다른 일정은 같은 것으로 본다(가짜 충돌 없음)', () => {
+  const x = { id: 'a', title: '체육대회', kind: '일반', date: '2027-05-03', grades: [], fullDay: true, activities: [{ type: '자율', hours: 2 }] }
+  const y = { id: 'b', title: '현장체험', kind: '일반', date: '2027-06-01', grades: [], fullDay: true, activities: [] }
+  const base = { events: [x, y], holidays: [] }
+  // 다른 사람이 y만 고침 — x는 그대로지만 서버에서 읽어 필드 순서가 바뀜
+  const latest = { events: [sortKeys(x), sortKeys({ ...y, note: '메모' })], holidays: [] }
+  // 나는 x를 옮기고, y와 상관없는 새 일정도 하나 지움
+  const mine = { events: [{ ...x, date: '2027-05-04' }, y], holidays: [] }
+  const r = mergePlanData(base, mine, latest)
+  assert.deepEqual(r.conflicts, [])
+  assert.equal(r.events.find((e) => e.id === 'a').date, '2027-05-04')
+  assert.equal(r.events.find((e) => e.id === 'b').note, '메모')
+
+  // 내가 지운 일정을 남이 안 고쳤으면(순서만 다름) 지워진다
+  const del = mergePlanData(base, { events: [y], holidays: [] }, latest)
+  assert.deepEqual(del.conflicts, [])
+  assert.equal(del.events.some((e) => e.id === 'a'), false)
+
+  // 수정 기록에 가짜 '수정' 줄이 생기지 않는다
+  assert.deepEqual(describeDiff(diffEvents([x], [sortKeys(x)])), [])
+  assert.equal(sameJson({ a: 1, b: { c: 2, d: 3 } }, { b: { d: 3, c: 2 }, a: 1 }), true)
+  assert.equal(sameJson([1, 2], [2, 1]), false)
+})
+
+test('교직원만 해당하는 일정 — 수업일수·시수에 들어가지 않고 이름 뒤에 (교직원)', () => {
+  const staff = { id: 's', date: '2027-02-15', endDate: '2027-02-19', title: '신학년 집중 준비기간', kind: '일반', grades: [], staffOnly: true, fullDay: false, activities: [] }
+  for (const g of [1, 2, 3]) assert.equal(appliesTo(staff, g), false)
+  assert.equal(eventGradeSuffix(staff), '(교직원)')
+  assert.equal(eventDisplayTitle(staff), '신학년 집중 준비기간(교직원)')
+  assert.equal(eventGradeSuffix({ grades: [1, 3] }), '(1,3)')
+
+  // 학기 안에 넣어도(전일행사·시수·재량휴업으로 잘못 표시돼 있어도) 학생 집계는 그대로
+  const plan = { year: 2026, holidays: [], events: [
+    { id: 'o', date: '2026-03-03', title: '개학', kind: '개학', grades: [], activities: [] },
+    { id: 'b', date: '2026-07-16', title: '방학식', kind: '방학식', grades: [], activities: [] },
+  ] }
+  const before = computeStats(plan).grades[1][1]
+  const after = computeStats({ ...plan, events: [...plan.events,
+    { id: 'w', date: '2026-04-06', title: '교직원 연수', kind: '일반', grades: [], staffOnly: true, fullDay: true, activities: [{ type: '자율', hours: 3 }] },
+    { id: 'c', date: '2026-04-07', title: '교직원 휴무', kind: '재량휴업', grades: [], staffOnly: true, activities: [] },
+  ] }).grades[1][1]
+  assert.deepEqual(after.actual, before.actual)
+  assert.deepEqual(after.schoolDays, before.schoolDays)
+  assert.equal(after.activities.자율, before.activities.자율)
+
+  assert.deepEqual(describeDiff(diffEvents([{ ...staff, staffOnly: false }], [staff])), ["2/15(월) '신학년 집중 준비기간' 수정 (교직원만)"])
 })

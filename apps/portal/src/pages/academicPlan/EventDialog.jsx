@@ -23,25 +23,38 @@ import { DEFAULT_FULL_DAY, KIND_HELP } from './planUi'
 const newId = () => `ev_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
 
 const EMPTY = {
-  title: '', kind: '일반', date: '', endDate: '', grades: [], dept: '', fullDay: false,
+  title: '', kind: '일반', date: '', endDate: '', grades: [], staffOnly: false, dept: '', fullDay: false,
   examType: '중간', weekdaySwap: 0, activities: [], note: '', spanDays: 1,
 }
 
-function GradePicker({ value, onChange, label = '대상 학년' }) {
-  const all = !value?.length
+/**
+ * 대상 학년. grades가 비면 전 학년.
+ * onStaffOnly를 주면(일정 대상) '교직원만' 칸을 같이 보인다 — 학생과 상관없는 일정(신학년 집중 준비기간 등).
+ * 학년을 모두 끄면 교직원만으로 바뀐다(빈 목록은 전 학년이라 그냥 끄면 다시 전부 켜지던 문제).
+ */
+function GradePicker({ value, onChange, label = '대상 학년', staffOnly = false, onStaffOnly, disabled }) {
+  const all = !value?.length && !staffOnly
   const toggle = (g) => {
-    const cur = all ? [...GRADES] : value
+    const cur = staffOnly ? [] : all ? [...GRADES] : value
     const next = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].sort()
+    if (!next.length && onStaffOnly) { onStaffOnly(true); return }
+    if (!next.length) return // 시수 줄은 학년을 모두 끌 수 없다(전 학년 그대로)
+    if (staffOnly) onStaffOnly(false)
     onChange(next.length === GRADES.length ? [] : next)
   }
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-      <Typography variant="body2" sx={{ color: 'text.secondary', mr: 1, minWidth: 64 }}>{label}</Typography>
+      {label && <Typography variant="body2" sx={{ color: 'text.secondary', mr: 1, minWidth: 64 }}>{label}</Typography>}
       {GRADES.map((g) => (
-        <FormControlLabel key={g} sx={{ mr: 1 }}
-          control={<Checkbox size="small" checked={all || value.includes(g)} onChange={() => toggle(g)} />}
+        <FormControlLabel key={g} sx={{ mr: 1 }} disabled={disabled}
+          control={<Checkbox size="small" checked={!staffOnly && (all || value.includes(g))} onChange={() => toggle(g)} />}
           label={`${g}학년`} />
       ))}
+      {onStaffOnly && (
+        <FormControlLabel sx={{ mr: 1 }} disabled={disabled}
+          control={<Checkbox size="small" checked={staffOnly} onChange={(e) => { onStaffOnly(e.target.checked); if (e.target.checked) onChange([]) }} />}
+          label="교직원만" />
+      )}
     </Box>
   )
 }
@@ -90,9 +103,10 @@ export default function EventDialog({
       title: withClubTitle({ ...f, activities: (f.activities || []).filter((a) => Number(a.hours) > 0) }).title.trim(),
       kind: f.kind,
       date: f.date,
-      grades: f.grades || [],
-      fullDay: Boolean(f.fullDay),
-      activities: (f.activities || []).filter((a) => Number(a.hours) > 0).map((a) => ({
+      grades: f.staffOnly ? [] : f.grades || [],
+      // 교직원만 해당하는 일정은 학생 수업일수·시수와 무관 — 전일행사·시수를 남기지 않는다
+      fullDay: !f.staffOnly && Boolean(f.fullDay),
+      activities: f.staffOnly ? [] : (f.activities || []).filter((a) => Number(a.hours) > 0).map((a) => ({
         type: a.type, hours: Number(a.hours), grades: a.grades || [],
       })),
     }
@@ -100,7 +114,8 @@ export default function EventDialog({
     if (tray && Number(f.spanDays) > 1) ev.spanDays = Math.min(60, Math.round(Number(f.spanDays)))
     if (f.dept) ev.dept = f.dept
     // 진도 없음은 직접 바꾼 경우에만 저장 — 안 바꿨으면 제목(학력평가·모의고사 등)으로 판단
-    if (typeof f.noProgress === 'boolean') ev.noProgress = f.noProgress
+    if (f.staffOnly) ev.staffOnly = true
+    else if (typeof f.noProgress === 'boolean') ev.noProgress = f.noProgress
     if (f.note?.trim()) ev.note = f.note.trim()
     if (f.kind === '정기고사') ev.examType = f.examType
     if (f.kind === '요일교체') ev.weekdaySwap = Number(f.weekdaySwap)
@@ -163,19 +178,23 @@ export default function EventDialog({
           </TextField>
         )}
 
-        <GradePicker value={f.grades} onChange={(grades) => set({ grades })} />
+        <GradePicker value={f.grades} onChange={(grades) => set({ grades })} disabled={readOnly}
+          staffOnly={Boolean(f.staffOnly)} onStaffOnly={(staffOnly) => set({ staffOnly })} />
+        {f.staffOnly && (
+          <Alert severity="info" sx={{ py: 0, mt: -1 }}>교직원만 해당하는 일정입니다. 학생 수업일수·창체 시수에는 들어가지 않고, 이름 뒤에 (교직원)으로 표시됩니다.</Alert>
+        )}
 
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center' }}>
           <Autocomplete freeSolo options={departments} value={f.dept || ''} disabled={readOnly}
             onInputChange={(_, v) => set({ dept: v })} sx={{ flex: 1 }}
             renderInput={(p) => <TextField {...p} label="관련 부서" />} />
-          {['일반', '개학', '방학식', '종업식', '졸업식'].includes(f.kind) && (
+          {!f.staffOnly && ['일반', '개학', '방학식', '종업식', '졸업식'].includes(f.kind) && (
             <FormControlLabel disabled={readOnly}
               control={<Checkbox checked={Boolean(f.fullDay)} onChange={(e) => set({ fullDay: e.target.checked })} />}
               label="전일행사" />
           )}
         </Box>
-        {f.kind === '일반' && !f.fullDay && (
+        {f.kind === '일반' && !f.fullDay && !f.staffOnly && (
           <FormControlLabel disabled={readOnly} sx={{ mt: -1 }}
             control={<Checkbox size="small"
               checked={typeof f.noProgress === 'boolean' ? f.noProgress : NO_PROGRESS_RE.test(f.title || '')}
@@ -189,7 +208,7 @@ export default function EventDialog({
             )} />
         )}
 
-        <Box>
+        {!f.staffOnly && <Box>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography variant="body2" sx={{ fontWeight: 700 }}>창의적 체험활동 시수</Typography>
             {!readOnly && (
@@ -205,7 +224,7 @@ export default function EventDialog({
               </TextField>
               <TextField size="small" type="number" label="시간" value={a.hours} inputProps={{ min: 0, step: 1 }}
                 onChange={(e) => setActivity(i, { hours: e.target.value })} sx={{ width: 90 }} disabled={readOnly} />
-              <GradePicker label="" value={a.grades || []} onChange={(grades) => setActivity(i, { grades })} />
+              <GradePicker label="" value={a.grades || []} onChange={(grades) => setActivity(i, { grades })} disabled={readOnly} />
               {!readOnly && (
                 <IconButton size="small" onClick={() => set({ activities: f.activities.filter((_, j) => j !== i) })}>
                   <DeleteOutlineIcon fontSize="small" />
@@ -214,7 +233,7 @@ export default function EventDialog({
             </Box>
           ))}
           {!f.activities.length && <Typography variant="caption" sx={{ color: 'text.secondary' }}>자율·동아리 시간이 있는 날만 추가하세요. 학년별로 시간이 다르면 줄을 나눠 넣습니다.</Typography>}
-        </Box>
+        </Box>}
 
         <TextField label="메모" value={f.note} onChange={(e) => set({ note: e.target.value })} multiline minRows={1} disabled={readOnly} />
         {err && <Alert severity="error">{err}</Alert>}

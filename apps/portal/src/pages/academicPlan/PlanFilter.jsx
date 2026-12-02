@@ -26,7 +26,7 @@ export const filterActive = (f) => Boolean(f.groups.length || f.flags.length || 
 
 /**
  * 고른 조건의 일정만 남기는 함수. 같은 칸 안의 조건은 '또는', 칸끼리는 '그리고'.
- * 학년은 그 학년이 대상인 일정(전 학년 일정 포함).
+ * 학년은 그 학년이 대상인 일정(전 학년 일정 포함). 'staff'는 교직원만 해당하는 일정.
  */
 export function makeEventFilter(f) {
   if (!filterActive(f)) return null
@@ -35,7 +35,7 @@ export function makeEventFilter(f) {
   return (ev) => (!kinds.size || kinds.has(ev.kind || '일반'))
     && (!flags.length || flags.some((x) => x.test(ev)))
     && (!f.depts.length || f.depts.includes(ev.dept || '(부서 없음)'))
-    && (!f.grades.length || f.grades.some((g) => appliesTo(ev, g)))
+    && (!f.grades.length || f.grades.some((g) => (g === 'staff' ? Boolean(ev.staffOnly) : appliesTo(ev, g))))
 }
 
 function Toggle({ on, label, onClick, color }) {
@@ -59,7 +59,7 @@ export default function PlanFilter({ value, onChange, departments, deptColors, h
     ...FILTER_GROUPS.filter((g) => value.groups.includes(g.key)).map((g) => g.label),
     ...FLAGS.filter((x) => value.flags.includes(x.key)).map((x) => x.label),
     ...value.depts,
-    ...value.grades.map((g) => `${g}학년`),
+    ...value.grades.map((g) => (g === 'staff' ? '교직원' : `${g}학년`)),
   ]
 
   return (
@@ -92,6 +92,7 @@ export default function PlanFilter({ value, onChange, departments, deptColors, h
             <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary' }}>대상 학년</Typography>
             <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5 }}>
               {GRADES.map((g) => <Toggle key={g} on={value.grades.includes(g)} label={`${g}학년`} onClick={() => toggle('grades', g)} />)}
+              <Toggle on={value.grades.includes('staff')} label="교직원만" onClick={() => toggle('grades', 'staff')} />
             </Box>
           </Box>
           <Box>

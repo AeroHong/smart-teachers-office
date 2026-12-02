@@ -189,7 +189,25 @@ export default function AcademicPlanEditor() {
     }
   }, [schoolId, planId, by])
 
-  useEffect(() => () => clearTimeout(timerRef.current), [])
+  // 화면을 떠날 때(목록·비교로 이동, 뒤로 가기) 아직 저장 안 된 수정이 있으면 바로 저장한다 — 예전에는 예약된 자동 저장을
+  // 취소만 해서, 고친 지 1.2초 안에 나가면 그 수정이 사라졌다
+  const runSaveRef = useRef(runSave)
+  runSaveRef.current = runSave
+  useEffect(() => () => {
+    clearTimeout(timerRef.current)
+    if (dirtyRef.current) runSaveRef.current()
+  }, [])
+  // 창을 닫거나 새로 고칠 때 — 저장 대기·저장 중이면 브라우저가 떠날지 묻게 하고, 그 사이에 저장을 시작한다
+  useEffect(() => {
+    const onBeforeUnload = (e) => {
+      if (!dirtyRef.current && !savingRef.current) return
+      if (dirtyRef.current && !savingRef.current) { clearTimeout(timerRef.current); runSaveRef.current() }
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
 
   /**
    * 화면은 창 높이에 고정하고 표만 스크롤한다. 표 밖(머리글·양쪽 패널)에서 굴린 휠도 표로 넘긴다.
@@ -545,7 +563,14 @@ export default function AcademicPlanEditor() {
   if (plan === null) return <Alert severity="error" sx={{ m: 3 }}>학사일정 초안을 찾을 수 없습니다.</Alert>
 
   // 목록에서 새 창으로 열렸으면 창을 닫고, 주소로 바로 들어왔으면 목록으로
-  const goList = () => {
+  const goList = async () => {
+    // 저장 대기 중인 수정을 먼저 저장 — 새 창은 닫히면 저장 요청도 끊긴다
+    while (savingRef.current) await new Promise((res) => setTimeout(res, 150)) // 진행 중인 저장이 끝날 때까지
+    if (dirtyRef.current) {
+      clearTimeout(timerRef.current)
+      const r = await runSave()
+      if (!r) return // 저장 실패 — 오류를 보이고 머무른다
+    }
     if (window.opener && !window.opener.closed) window.close()
     else navigate(`/academic-plan?year=${plan.year}`)
   }

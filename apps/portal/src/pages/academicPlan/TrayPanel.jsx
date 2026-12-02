@@ -9,9 +9,9 @@ import MoveDownIcon from '@mui/icons-material/MoveDown'
 import HistoryEduIcon from '@mui/icons-material/HistoryEdu'
 import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
-import { eventDisplayTitle, isTrayEvent, shortLabel } from '@shared/lib/academicPlan'
+import { eventDisplayTitle, eventGradeSuffix, isTrayEvent, shortLabel } from '@shared/lib/academicPlan'
 import { DEPT_PALETTE, eventStyle } from './planUi'
-import { ActivityBadges, DRAG_TYPE, dragPayload, gradeSuffix, readDrag } from './PlanGrid'
+import { ActivityBadges, DRAG_TYPE, dragPayload, readDrag } from './PlanGrid'
 
 /**
  * 편집 화면 오른쪽 — 일정 카드 보관함 + 부서 색 범례.
@@ -73,7 +73,7 @@ export default function TrayPanel({
                     boxShadow: '0 1px 2px rgba(15,23,42,0.08)', wordBreak: 'keep-all', overflowWrap: 'anywhere',
                   }}>
                   <ActivityBadges activities={ev.activities} />
-                  {`${ev.title || ''}${gradeSuffix(ev.grades)}`}
+                  {`${ev.title || ''}${eventGradeSuffix(ev)}`}
                   {(ev.spanDays > 1 || ev.dept || ev.prevDate) && (
                     <Box sx={{ fontSize: '0.68rem', fontWeight: 600, opacity: 0.8 }}>
                       {[ev.prevDate && `작년 ${shortLabel(ev.prevDate)}`, ev.spanDays > 1 && `${ev.spanDays}일간`, ev.dept].filter(Boolean).join(' · ')}
