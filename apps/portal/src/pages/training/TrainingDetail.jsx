@@ -24,6 +24,7 @@ import { useAuth } from '@shared/contexts/AuthContext'
 import { STAFF_TYPE_STYLE } from '@shared/lib/staffType'
 import Layout from '../../components/Layout'
 import { loadMembers, filterBySearch } from './trainingUtils'
+import StaffTypeBulkAdd from './StaffTypeBulkAdd'
 
 export default function TrainingDetail() {
   const { id } = useParams()
@@ -885,7 +886,7 @@ function MemberEditor({ id, training, setTraining, schoolId }) {
 
   useEffect(() => {
     if (!schoolId) return
-    loadMembers('전체', schoolId).then(setAllUsers)
+    loadMembers(schoolId).then(setAllUsers)
     getDocs(query(collection(db, 'schools', schoolId, 'trainingPresets'), orderBy('name')))
       .then(snap => setPresets(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
   }, [schoolId])
@@ -916,6 +917,11 @@ function MemberEditor({ id, training, setTraining, schoolId }) {
 
   const removeMember = (idx) => setMembers(p => p.filter((_, i) => i !== idx))
 
+  const addByStaffType = (toAdd, label) => {
+    setMembers(prev => [...prev, ...toAdd])
+    setSnackbar(`${label} ${toAdd.length}명 추가했습니다. '명단 저장'을 눌러야 반영됩니다.`)
+  }
+
   const handleSave = async () => {
     setSaving(true)
     try {
@@ -943,6 +949,8 @@ function MemberEditor({ id, training, setTraining, schoolId }) {
           </TextField>
         </Box>
       )}
+
+      <StaffTypeBulkAdd allUsers={allUsers} members={members} onAdd={addByStaffType} />
 
       <Box sx={{ mb: 1.5, position: 'relative', maxWidth: 320 }}>
         <TextField label="이름 또는 이메일 검색" size="small" fullWidth

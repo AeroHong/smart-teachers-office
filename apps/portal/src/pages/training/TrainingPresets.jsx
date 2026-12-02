@@ -20,6 +20,7 @@ import { db } from '@shared/lib/firebase'
 import { useAuth } from '@shared/contexts/AuthContext'
 import { STAFF_TYPE_STYLE } from '@shared/lib/staffType'
 import { loadMembers, filterBySearch } from './trainingUtils'
+import StaffTypeBulkAdd from './StaffTypeBulkAdd'
 
 export default function TrainingPresets() {
   const { user, schoolId } = useAuth()
@@ -43,7 +44,7 @@ export default function TrainingPresets() {
 
   useEffect(() => {
     if (!schoolId) return
-    loadMembers('전체', schoolId).then(setAllUsers)
+    loadMembers(schoolId).then(setAllUsers)
   }, [schoolId])
 
   const handleDelete = async (preset) => {
@@ -184,6 +185,11 @@ function PresetDialog({ preset, allUsers, user, schoolId, onClose }) {
 
   const removeMember = (idx) => setMembers(p => p.filter((_, i) => i !== idx))
 
+  const addByStaffType = (toAdd, label) => {
+    setMembers(prev => [...prev, ...toAdd])
+    setSnackbar(`${label} ${toAdd.length}명 추가됐습니다.`)
+  }
+
   const handleFileUpload = async (e) => {
     const file = e.target.files[0]
     if (!file) return
@@ -240,6 +246,9 @@ function PresetDialog({ preset, allUsers, user, schoolId, onClose }) {
           label="명단 이름" fullWidth size="small"
           value={name} onChange={e => setName(e.target.value)} sx={{ mb: 2, mt: 1 }}
         />
+
+        {/* 구분별 한꺼번에 추가 */}
+        <StaffTypeBulkAdd allUsers={allUsers} members={members} onAdd={addByStaffType} />
 
         {/* 구성원 검색 */}
         <Box sx={{ mb: 1.5, position: 'relative' }}>

@@ -9,14 +9,13 @@ import MenuItem from '@mui/material/MenuItem'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import Snackbar from '@mui/material/Snackbar'
-import ToggleButton from '@mui/material/ToggleButton'
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
 import { collection, getDocs, addDoc, serverTimestamp, query, orderBy } from 'firebase/firestore'
 import { db } from '@shared/lib/firebase'
 import { useAuth } from '@shared/contexts/AuthContext'
 import { STAFF_TYPE_STYLE } from '@shared/lib/staffType'
 import Layout from '../../components/Layout'
 import { loadMembers, filterBySearch } from './trainingUtils'
+import StaffTypeBulkAdd from './StaffTypeBulkAdd'
 
 export default function TrainingCreate() {
   const navigate = useNavigate()
@@ -28,7 +27,6 @@ export default function TrainingCreate() {
   const [members, setMembers] = useState([])
   const [presets, setPresets] = useState([])
   const [allUsers, setAllUsers] = useState([])          // 전체 구성원 캐시
-  const [staffTypeFilter, setStaffTypeFilter] = useState('전체')
   const [teacherSearch, setTeacherSearch] = useState('')
   const [manualName, setManualName] = useState('')
   const [manualEmail, setManualEmail] = useState('')
@@ -42,15 +40,8 @@ export default function TrainingCreate() {
     if (!schoolId) return
     getDocs(query(collection(db, 'schools', schoolId, 'trainingPresets'), orderBy('name')))
       .then(snap => setPresets(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
-    loadMembers('전체', schoolId).then(setAllUsers)
+    loadMembers(schoolId).then(setAllUsers)
   }, [schoolId])
-
-  const handleFilterChange = (_, val) => {
-    if (!val) return
-    setStaffTypeFilter(val)
-    loadMembers(val, schoolId).then(setAllUsers)
-    setTeacherSearch('')
-  }
 
   const set = (field) => (e) => setForm(p => ({ ...p, [field]: e.target.value }))
 
@@ -65,15 +56,10 @@ export default function TrainingCreate() {
     setSnackbar(`"${preset.name}" 명단에서 ${preset.members?.length ?? 0}명 불러왔습니다.`)
   }
 
-  // 전체 추가 (현재 필터 기준 구성원 전체)
-  const addAllFiltered = () => {
-    const label = staffTypeFilter === '전체' ? '전체 구성원' : `전체 ${staffTypeFilter}`
-    setMembers(prev => {
-      const existing = new Set(prev.map(m => m.uid).filter(Boolean))
-      const toAdd = allUsers.filter(u => !existing.has(u.uid))
-      setSnackbar(`${label} ${toAdd.length}명 추가됐습니다.`)
-      return [...prev, ...toAdd]
-    })
+  // 구분별 한꺼번에 추가 (여러 구분 겹쳐 선택)
+  const addByStaffType = (toAdd, label) => {
+    setMembers(prev => [...prev, ...toAdd])
+    setSnackbar(`${label} ${toAdd.length}명 추가됐습니다.`)
   }
 
   const addUser = (user) => {
@@ -126,11 +112,6 @@ export default function TrainingCreate() {
 
   const filteredSearch = filterBySearch(allUsers, teacherSearch, members)
 
-  // 구분별 카운트
-  const teacherCount = allUsers.filter(u => u.staffType === '교사').length
-  const lecturerCount = allUsers.filter(u => u.staffType === '강사').length
-  const staffCount   = allUsers.filter(u => u.staffType === '교직원').length
-
   return (
     <Layout>
       <Typography variant="h5" fontWeight={700} mb={3}>연수 만들기</Typography>
@@ -156,29 +137,8 @@ export default function TrainingCreate() {
       {/* 참석 명단 */}
       <Typography variant="subtitle1" fontWeight={700} mb={2}>참석 대상 명단</Typography>
 
-      {/* 구분 필터 + 전체 추가 */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2.5, flexWrap: 'wrap' }}>
-        <ToggleButtonGroup
-          value={staffTypeFilter}
-          exclusive
-          onChange={handleFilterChange}
-          size="small"
-        >
-          <ToggleButton value="전체">전체 ({allUsers.length})</ToggleButton>
-          <ToggleButton value="교사">교사 ({teacherCount})</ToggleButton>
-          {lecturerCount > 0 && <ToggleButton value="강사">강사 ({lecturerCount})</ToggleButton>}
-          <ToggleButton value="교직원">교직원 ({staffCount})</ToggleButton>
-        </ToggleButtonGroup>
-
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={addAllFiltered}
-          disabled={allUsers.length === 0}
-        >
-          {staffTypeFilter === '전체' ? '전체 구성원' : `전체 ${staffTypeFilter}`} 추가
-        </Button>
-      </Box>
+      {/* 구분별 한꺼번에 추가 */}
+      <StaffTypeBulkAdd allUsers={allUsers} members={members} onAdd={addByStaffType} />
 
       {/* preset 불러오기 */}
       {presets.length > 0 && (

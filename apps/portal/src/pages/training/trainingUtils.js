@@ -1,27 +1,22 @@
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { db } from '@shared/lib/firebase'
 
-export const APPROVED_ROLES = ['teacher', 'school_admin', 'admin']
+// 구성원 목록(관리자 > 계정 관리)과 같은 범위 — 교장·교감도 연수 대상이다
+export const APPROVED_ROLES = ['teacher', 'school_admin', 'admin', 'principal', 'headmaster']
 export { STAFF_TYPES } from '@shared/lib/staffType'
 
 /**
- * 승인된 구성원 목록 로드 (/users 컬렉션 기준)
- * @param {string} staffTypeFilter '교사' | '강사' | '교직원' | '전체'
+ * 승인된 구성원 목록 로드 (/users 컬렉션 기준). 구분 거르기는 화면에서 한다.
  * @param {string} schoolId  로그인한 학교 ID
  */
-export async function loadMembers(staffTypeFilter = '전체', schoolId) {
+export async function loadMembers(schoolId) {
   if (!schoolId) return []
   const snap = await getDocs(
     query(collection(db, 'users'), where('schoolId', '==', schoolId))
   )
   return snap.docs
+    .filter(d => APPROVED_ROLES.includes(d.data().role))
     .map(d => ({ uid: d.id, name: d.data().name, email: d.data().email, staffType: d.data().staffType || '' }))
-    .filter(u => {
-      const role = snap.docs.find(d => d.id === u.uid)?.data().role
-      if (!APPROVED_ROLES.includes(role)) return false
-      if (staffTypeFilter !== '전체' && u.staffType !== staffTypeFilter) return false
-      return true
-    })
     .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'))
 }
 
