@@ -1554,6 +1554,47 @@ export function fillNames(project, hubNames) {
   return { ...project, names: { ...(project.names || {}), ...Object.fromEntries(add) } }
 }
 
+// ── 학생 검색 — 여러 명을 쉼표로 ─────────────────────────────────────────
+
+/**
+ * 검색어를 낱말로 나눈다. 쉼표(, ，、)·줄바꿈·탭으로 구분 — 엑셀 열을 붙여 넣어도 된다.
+ * 예) "10101, 김철수\n10203" → ['10101', '김철수', '10203']
+ */
+export function parseStudentQuery(q) {
+  const out = []
+  for (const t of String(q || '').split(/[,，、\n\r\t]+/)) {
+    const v = t.trim()
+    if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
+/** 학번 또는 이름에 검색어가 들어 있으면 맞음 */
+function termHits(project, sid, term) {
+  return String(sid).includes(term) || String(project?.names?.[sid] || '').includes(term)
+}
+
+/** 학생 하나가 검색어 중 하나라도 맞는가(검색어가 없으면 모두 맞음) */
+export function matchStudentQuery(project, sid, terms) {
+  if (!terms?.length) return true
+  return terms.some((t) => termHits(project, sid, t))
+}
+
+/**
+ * 여러 학생 검색. ids 중 맞는 학생과, 아무 학생도 맞지 않은 검색어를 돌려준다.
+ * @returns {{ terms: string[], ids: string[], missing: string[] }}
+ */
+export function searchStudents(project, ids, q) {
+  const terms = parseStudentQuery(q)
+  if (!terms.length) return { terms, ids: [...ids], missing: [] }
+  const hit = new Set()
+  const found = new Set()
+  for (const sid of ids) {
+    for (const t of terms) if (termHits(project, sid, t)) { hit.add(sid); found.add(t) }
+  }
+  return { terms, ids: ids.filter((sid) => hit.has(sid)), missing: terms.filter((t) => !found.has(t)) }
+}
+
 /** 화면 표시 `학번 이름` */
 export function studentLabel(project, sid) {
   const n = project?.names?.[sid]

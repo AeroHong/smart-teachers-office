@@ -9,8 +9,9 @@ import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
-import { allStudentIds, demandOf, toggleStudentPick, addStudent, removeStudent, maxPicks, setGroupCount, MAX_GROUPS } from '@shared/lib/sectioning'
+import { allStudentIds, demandOf, toggleStudentPick, addStudent, removeStudent, maxPicks, setGroupCount, MAX_GROUPS, searchStudents } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
+import StudentSearchField from './StudentSearchField'
 
 /**
  * 1단계 — 올린 수강신청 데이터를 그대로 보여 주고 고친다.
@@ -58,8 +59,10 @@ export default function DataStep({ project, onChange, onNext }) {
   const oddIds = ids.filter((sid) => oddOf(sid))
   const pickCount = {}
   for (const subs of Object.values(project.requests)) pickCount[subs.length] = (pickCount[subs.length] || 0) + 1
+  const search = useMemo(() => searchStudents(project, ids, q), [project, ids, q])
+  const hits = new Set(search.ids)
   const list = ids.filter((sid) => {
-    if (q && !sid.includes(q.trim()) && !(project.names?.[sid] || '').includes(q.trim())) return false
+    if (!hits.has(sid)) return false
     if (filter === 'odd') return !!oddOf(sid)
     return true
   })
@@ -111,7 +114,7 @@ export default function DataStep({ project, onChange, onNext }) {
           </Box>
         </Tooltip>
         <Box sx={{ flex: 1 }} />
-        <TextField size="small" placeholder="학번·이름 검색" value={q} onChange={(e) => setQ(e.target.value)} sx={{ width: 140 }} />
+        <StudentSearchField value={q} onChange={setQ} missing={search.missing} />
         <Chip label={`전체 ${ids.length}`} onClick={() => setFilter('all')} color={filter === 'all' ? 'primary' : 'default'} variant={filter === 'all' ? 'filled' : 'outlined'} />
         <Chip label={`확인 필요 ${oddIds.length}`} onClick={() => setFilter('odd')}
           color={filter === 'odd' ? (oddIds.length ? 'error' : 'primary') : 'default'} variant={filter === 'odd' ? 'filled' : 'outlined'} />

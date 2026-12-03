@@ -14,6 +14,7 @@ import {
   detectEnrollmentLayout, suggestWorkInfo, folderOf, mergeProject, makeSolveLog, pushSolveLog, formatSolveLog,
   setGroupCount, freeCounts, hasFree, totalFree, maxPicks, matchSeparations, meetingReport,
   explainUnassigned, diagnoseKey, solverSeparations, diagnoseBaseline,
+  parseStudentQuery, matchStudentQuery, searchStudents,
 } from './sectioning.js'
 
 // 실제 나이스 수강신청 일괄등록 파일과 같은 모양(1행 학년·학기, 2행 칸막이 병합, 3행 과목명)
@@ -592,4 +593,18 @@ test('진단 기준선 — 지금 배정의 제자리 없는 학생과 그룹 �
   assert.equal(b.sections.length, 5)
   assert.deepEqual(b.sections[0], { subject: '기하', index: 0, slot: 0, size: 2 })
   assert.equal(diagnoseBaseline(resizeSections(p, 0, 2)), null)   // 그룹 미정 분반이 있으면 기준이 못 된다
+})
+
+test('여러 학생 검색 — 쉼표·줄바꿈·탭으로 나누고, 못 찾은 검색어를 알린다', () => {
+  assert.deepEqual(parseStudentQuery(' 10101, 김철수\n10203\t,, 10101 '), ['10101', '김철수', '10203'])
+  assert.deepEqual(parseStudentQuery('10101，10102、10103\r\n'), ['10101', '10102', '10103'])
+  assert.deepEqual(parseStudentQuery(''), [])
+  const p = { names: { 10101: '김철수', 10102: '이영희', 10203: '박민수' } }
+  const ids = ['10101', '10102', '10203', '10204']
+  assert.equal(matchStudentQuery(p, '10102', ['이영']), true)
+  assert.equal(matchStudentQuery(p, '10204', ['이영', '10101']), false)
+  assert.equal(matchStudentQuery(p, '10204', []), true)
+  assert.deepEqual(searchStudents(p, ids, '10101, 박민수, 99999'), { terms: ['10101', '박민수', '99999'], ids: ['10101', '10203'], missing: ['99999'] })
+  assert.deepEqual(searchStudents(p, ids, '1020').ids, ['10203', '10204'])   // 검색어 하나는 예전처럼 부분 일치
+  assert.deepEqual(searchStudents(p, ids, ' ').ids, ids)
 })

@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
-import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import LockIcon from '@mui/icons-material/Lock'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
 import Button from '@mui/material/Button'
-import { studentIds, studentSchedule, sectionLabel, unassignedBySubject } from '@shared/lib/sectioning'
+import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
 import StudentDialog from './StudentDialog'
 import SeparationDialog from './SeparationDialog'
+import StudentSearchField from './StudentSearchField'
 
 // 그룹 글자별 색 — 학생 표에서 어느 그룹인지 한눈에
 const SLOT_COLORS = ['#1d4ed8', '#047857', '#b45309', '#7c3aed', '#be123c', '#0e7490', '#4d7c0f', '#9333ea']
@@ -40,8 +40,10 @@ export default function StudentStep({ project, validation, selectedSection, onSe
   const unassignedOf = useMemo(() => Object.fromEntries(unassignedBySubject(project).map((u) => [u.s, u])), [project])
   const schedules = useMemo(() => Object.fromEntries(ids.map((sid) => [sid, studentSchedule(project, sid)])), [project, ids])
 
+  const search = useMemo(() => searchStudents(project, ids, q), [project.names, ids, q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hits = useMemo(() => new Set(search.ids), [search])
   const list = ids.filter((sid) => {
-    if (q && !sid.includes(q.trim()) && !(project.names?.[sid] || '').includes(q.trim())) return false
+    if (!hits.has(sid)) return false
     if (filter === 'problem') return problem.has(sid)
     if (filter === 'manual') return manual.has(sid)
     if (filter === 'locked') return locked.has(sid)
@@ -61,7 +63,14 @@ export default function StudentStep({ project, validation, selectedSection, onSe
         <Typography fontWeight={800}>학생별 배정</Typography>
         <Typography variant="body2" color="text.secondary">칸의 글자는 그룹(분반)입니다. 학생을 누르면 분반을 고칠 수 있습니다.</Typography>
         <Box sx={{ flex: 1 }} />
-        <TextField size="small" placeholder="학번·이름 검색" value={q} onChange={(e) => setQ(e.target.value)} sx={{ width: 140 }} />
+        <StudentSearchField value={q} onChange={setQ} missing={search.missing} />
+        {search.terms.length > 1 && search.ids.length >= 2 && (
+          <Button size="small" variant="text" startIcon={<CallSplitIcon />}
+            title="검색한 학생들을 서로 다른 분반에 넣는 규칙을 만듭니다"
+            onClick={() => setSepOpen({ initial: search.ids })}>
+            검색한 {search.ids.length}명으로 분리 규칙
+          </Button>
+        )}
         {[
           ['all', `전체 ${ids.length}`],
           ['problem', `문제 ${problem.size}`],
