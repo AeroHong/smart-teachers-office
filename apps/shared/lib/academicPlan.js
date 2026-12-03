@@ -348,6 +348,19 @@ export function buildWeekRows(plan) {
   return rows
 }
 
+/** 이 컴퓨터 시간대 기준 오늘 'YYYY-MM-DD' — toISOString은 UTC라 한국 오전 9시 전에는 어제가 된다 */
+export function localDateKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** 그날이 들어가는 학기 탭(rowsForSemester와 같은 기준: 3~7월 = 1, 8~2월 = 2). 그 학년도 밖이면 null */
+export function semesterTabOf(year, key) {
+  const { start, end } = yearRange(year)
+  if (!isDateKey(key) || key < start || key > end) return null
+  const m = monthOf(key)
+  return m >= 3 && m <= 7 ? 1 : 2
+}
+
 /** 학기 화면·인쇄용으로 행을 고른다: 1학기 = 3~7월, 2학기 = 8월~2월 */
 export function rowsForSemester(rows, no) {
   if (!no) return rows

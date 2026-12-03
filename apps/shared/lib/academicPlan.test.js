@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   addDays, buildWeekRows, classifyDay, computeStats, describeDiff, diffEvents, eventDisplayTitle,
-  isTrayEvent, makeContext, mergePlanData, sameJson, appliesTo, eventGradeSuffix, mondayIndex, placeTrayEvent, rollEventsToNextYear, rowsForSemester, semesterRanges, shiftEvent,
+  isTrayEvent, makeContext, mergePlanData, sameJson, appliesTo, eventGradeSuffix, localDateKey, semesterTabOf, mondayIndex, placeTrayEvent, rollEventsToNextYear, rowsForSemester, semesterRanges, shiftEvent,
   unscheduleEvent, isNoProgress, eventsToCards, neisRowsToEvents, splitExamEvent, importPrevCards, mergeDeptColors, sameWeekdayNextYear, addConfirmation, currentConfirmation, isEventLocked, markFrameEvents, planStage, relockEvents,
 } from './academicPlan.js'
 import { plan2026 } from './academicPlan.fixture2026.js'
@@ -361,4 +361,15 @@ test('교직원만 해당하는 일정 — 수업일수·시수에 들어가지 
   assert.equal(after.activities.자율, before.activities.자율)
 
   assert.deepEqual(describeDiff(diffEvents([{ ...staff, staffOnly: false }], [staff])), ["2/15(월) '신학년 집중 준비기간' 수정 (교직원만)"])
+})
+
+test('오늘 — 학기 탭과 이 컴퓨터 시간대 날짜', () => {
+  assert.equal(semesterTabOf(2026, '2026-03-01'), 1)
+  assert.equal(semesterTabOf(2026, '2026-07-31'), 1)
+  assert.equal(semesterTabOf(2026, '2026-08-01'), 2)
+  assert.equal(semesterTabOf(2026, '2026-12-03'), 2)
+  assert.equal(semesterTabOf(2026, '2027-02-28'), 2)
+  assert.equal(semesterTabOf(2026, '2027-03-01'), null) // 다음 학년도
+  assert.equal(semesterTabOf(2027, '2026-12-03'), null) // 편성 중인 내년 초안
+  assert.equal(localDateKey(new Date(2026, 11, 3, 1, 30)), '2026-12-03') // 새벽에도 UTC 전날이 되지 않는다
 })

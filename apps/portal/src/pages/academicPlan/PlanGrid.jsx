@@ -96,9 +96,10 @@ const td = { border: `1px solid ${LINE}`, verticalAlign: 'top', p: 0 }
  * 자율·동아리 시수는 이름 앞 작은 배지(자2·동2). 일반 일정은 관련 부서 색(deptColors)을 입는다.
  * 칸 안은 [날짜 | 일정] 두 칸 — 일정은 줄이 바뀌어도 날짜 오른쪽 칸 안에서 이어진다.
  * hintDate: 작년 날짜가 있는 카드를 끄는 동안 '작년 이맘때(같은 요일)' 칸을 점선으로 표시.
+ * today: 오늘 날짜 — 칸 테두리와 날짜 숫자를 강조하고 data-today로 표시(편집 화면이 이 칸으로 굴린다).
  */
 export default function PlanGrid({
-  plan, events, rows, canEdit, showSunday, deptColors, hintDate, changedIds, isLocked = () => false, onCellClick, onEventClick, onMove,
+  plan, events, rows, canEdit, showSunday, deptColors, hintDate, today, changedIds, isLocked = () => false, onCellClick, onEventClick, onMove,
 }) {
   // 마지막으로 본 뒤 다른 사람이 바꾼 일정 — 주황 테두리
   const changedRing = (ev) => (changedIds?.has(ev.id) ? { boxShadow: '0 0 0 2px #f97316', position: 'relative' } : {})
@@ -338,6 +339,7 @@ export default function PlanGrid({
                 const rowFirst = k === rowKeys[0]
                 const rowLast = k === rowKeys[rowKeys.length - 1]
                 const hint = hintDate === k
+                const isToday = today === k
                 const bg = over === k ? '#99f6e4'
                   : hint ? '#ecfeff'
                   : st.holiday || st.closedAll ? '#fff1f2'
@@ -348,9 +350,11 @@ export default function PlanGrid({
                     sx={{
                       ...td, ...monthTop, bgcolor: bg, cursor: canEdit ? 'pointer' : 'default',
                       ...(hint ? { outline: '2px dashed #0891b2', outlineOffset: -3 } : {}),
+                      ...(isToday ? { boxShadow: 'inset 0 0 0 2px #0f766e' } : {}),
                       '&:hover': canEdit ? { outline: '2px solid #14b8a6', outlineOffset: -2 } : {},
                     }}
-                    title={hint ? '작년 이맘때(같은 요일)' : undefined}
+                    data-today={isToday ? '1' : undefined}
+                    title={hint ? '작년 이맘때(같은 요일)' : isToday ? '오늘' : undefined}
                     onClick={() => canEdit && onCellClick(k)}
                     onDragOver={canEdit ? (e) => { e.preventDefault(); if (over !== k) setOver(k) } : undefined}
                     onDragLeave={canEdit ? () => setOver((o) => (o === k ? null : o)) : undefined}
@@ -364,6 +368,11 @@ export default function PlanGrid({
                       <Box component="span" sx={{
                         fontSize: '0.82rem', fontWeight: 800, lineHeight: `${SPAN_H}px`,
                         color: st.holiday || di === 6 ? '#dc2626' : di === 5 ? '#2563eb' : st.vacation ? '#94a3b8' : '#0f172a',
+                        // 오늘은 숫자를 동그라미 안에(흰 글자)
+                        ...(isToday ? {
+                          color: '#fff', bgcolor: '#0f766e', borderRadius: '999px', textAlign: 'center', justifySelf: 'start',
+                          minWidth: DATE_W + 4, height: SPAN_H, ml: '-2px', px: '2px', boxSizing: 'border-box',
+                        } : {}),
                       }}>{Number(k.slice(8))}</Box>
                       {covered ? (
                         <>

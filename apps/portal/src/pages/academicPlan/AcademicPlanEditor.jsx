@@ -40,7 +40,7 @@ import { functions } from '@shared/lib/firebase'
 import {
   GRADES, SCHOOL_WEEKDAYS, addConfirmation, addDays, buildWeekRows, diffEvents, mondayIndex, computeStats, importPrevCards, isEventLocked, mergeDeptColors,
   isTrayEvent, markFrameEvents, placeTrayEvent, planStage, relockEvents, rowsForSemester, sameWeekdayNextYear, shiftEvent, splitExamEvent, unscheduleEvent,
-  yearRange,
+  yearRange, localDateKey, semesterTabOf,
 } from '@shared/lib/academicPlan'
 import PlanGrid from './PlanGrid'
 import PlanStatsPanel from './PlanStatsPanel'
@@ -150,6 +150,18 @@ export default function AcademicPlanEditor() {
       }
     }, (e) => setError(e.message))
   }, [schoolId, planId])
+
+  // 오늘 — 운영 중인 학년도 초안을 열면 오늘이 든 학기 탭을 고르고, 표를 오늘 주로 굴린다(처음 열 때 한 번)
+  const [today] = useState(() => localDateKey())
+  const todayInPlan = plan ? semesterTabOf(plan.year, today) !== null : false
+  const openedRef = useRef(false)
+  const scrollTodayRef = useRef(false)
+  useEffect(() => {
+    if (!plan || openedRef.current) return
+    openedRef.current = true
+    const tab = semesterTabOf(plan.year, today)
+    if (tab) { setSemester(tab); scrollTodayRef.current = true }
+  }, [plan, today])
 
   useEffect(() => {
     if (!schoolId || !plan?.year) return
@@ -320,6 +332,16 @@ export default function AcademicPlanEditor() {
     }
     return rowsForSemester(all, semester)
   }, [view, semester, plan])
+
+  // 오늘 칸이 그려진 뒤 표 위쪽 1/3쯤에 오게 굴린다(머리글은 sticky라 가리지 않게 여유를 둔다)
+  useEffect(() => {
+    if (!scrollTodayRef.current) return
+    const sc = scrollRef.current
+    const cell = sc?.querySelector('[data-today="1"]')
+    if (!cell) return
+    scrollTodayRef.current = false
+    sc.scrollTop += cell.getBoundingClientRect().top - sc.getBoundingClientRect().top - sc.clientHeight / 3
+  }, [rows])
 
   const stage = planStage(plan)
   const lockedOf = (id) => {
@@ -708,7 +730,7 @@ export default function AcademicPlanEditor() {
           <Box ref={scrollRef} sx={{ flex: 1, minWidth: 0, height: '100%', overflow: 'auto', borderRadius: 1 }}>
             <Box>
               <Box sx={{ minWidth: 760 }}>
-                <PlanGrid plan={view} events={shownView.events} rows={rows} hintDate={hintDate} changedIds={sinceChanges?.changedIds} canEdit={canEdit} showSunday={showSunday} deptColors={deptColors}
+                <PlanGrid plan={view} events={shownView.events} rows={rows} hintDate={hintDate} today={todayInPlan ? today : null} changedIds={sinceChanges?.changedIds} canEdit={canEdit} showSunday={showSunday} deptColors={deptColors}
                   isLocked={(ev) => isEventLocked(ev, stage)}
                   onCellClick={(date) => setDialog({ event: { date } })}
                   onEventClick={(ev) => setDialog({ event: ev })}
