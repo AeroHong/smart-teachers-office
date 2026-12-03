@@ -77,6 +77,7 @@
 - 교사 시간표, 학생 선택과목 분반 편성, 선택과목별 명렬표, 개인별 시간표
 - 결론: Firestore 유지, **편성(Cloud Function 배치) / 조회(계산된 결과 문서)** 분리
 - 착수한다면 범위를 좁혀 "선택과목 신청만" 또는 "분반 명렬표 열람만"부터
+- ClassFlow 후속(계획만, 2026-12-03): 선택과목 수업 교실 지정·과목별 출석부·개인별 수강표, 학생별 시간표(시간표 도구와 세트) — [docs/CLASSFLOW_ROOMS_TIMETABLE_PLAN.md](./docs/CLASSFLOW_ROOMS_TIMETABLE_PLAN.md)
 - 이미 생긴 기반: 컴시간 조회(78be5d6, c094827), 선택과목 표 설정 `electiveLayouts`(ac4dd4a), 선택과목 누적 읽기(d1511f2), 수강신청 양식 분석 [docs/elective-roster/](./docs/elective-roster/)
 
 ## 보류 (당분간 안 함)
