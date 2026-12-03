@@ -16,7 +16,7 @@ import { studentSchedule, moveOptions, setStudentSection, toggleStudentLock, sec
  * 학생 한 명의 과목별 분반을 고치는 작은 창.
  * 그룹이 겹치는 분반은 고를 수 없고, 겹치는 과목을 비는 그룹으로 옮길 수 있으면 "맞바꿈"으로 고를 수 있다.
  */
-export default function StudentDialog({ project, sid, problem, onChange, onClose, onPrev, onNext, onAddSeparation }) {
+export default function StudentDialog({ project, sid, problem, onChange, onClose, onPrev, onNext, onAddSeparation, onConsign }) {
   if (!sid) return null
   const sch = [...studentSchedule(project, sid)].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99))
   const usedSlots = new Set(sch.map((x) => x.slot).filter((t) => t !== null))
@@ -93,6 +93,13 @@ export default function StudentDialog({ project, sid, problem, onChange, onClose
         {onPrev && <Button onClick={onPrev}>← 이전 학생</Button>}
         {onNext && <Button onClick={onNext}>다음 학생 →</Button>}
         <Box sx={{ flex: 1 }} />
+        {onConsign && (
+          <Button color="secondary" title="직업위탁교육 대상 — 배정·분반 명렬에서 빠집니다. 1단계에서 해제할 수 있습니다."
+            onClick={() => { if (window.confirm(`${sid}${project.names?.[sid] ? ` ${project.names[sid]}` : ''} 학생을 위탁교육 대상으로 지정할까요?
+배정·분반 명렬에서 빠지고, 신청 과목은 보관됩니다(1단계에서 해제).`)) onConsign() }}>
+            위탁 지정
+          </Button>
+        )}
         <Button variant="contained" onClick={onClose}>닫기</Button>
       </DialogActions>
     </Dialog>

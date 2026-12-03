@@ -5,7 +5,7 @@ import Typography from '@mui/material/Typography'
 import LockIcon from '@mui/icons-material/Lock'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
 import Button from '@mui/material/Button'
-import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents } from '@shared/lib/sectioning'
+import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents, consignStudent } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
 import StudentDialog from './StudentDialog'
 import SeparationDialog from './SeparationDialog'
@@ -162,7 +162,8 @@ export default function StudentStep({ project, validation, selectedSection, onSe
           onClose={() => setOpenSid(null)}
           onPrev={idx > 0 ? () => setOpenSid(list[idx - 1]) : null}
           onNext={idx >= 0 && idx < list.length - 1 ? () => setOpenSid(list[idx + 1]) : null}
-          onAddSeparation={() => setSepOpen({ initial: [openSid] })} />
+          onAddSeparation={() => setSepOpen({ initial: [openSid] })}
+          onConsign={() => { onChange(consignStudent(project, openSid)); setOpenSid(null) }} />
       )}
       {sepOpen && (
         <SeparationDialog project={project} onChange={onChange} initialStudents={sepOpen.initial} onClose={() => setSepOpen(null)} />

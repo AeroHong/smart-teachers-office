@@ -25,7 +25,7 @@ import {
 } from '@shared/lib/sectioning'
 import { watchProject, saveProject, saveProjectInfo, saveVersion } from '../lib/projectStore'
 import { callSolver } from '../lib/solverApi'
-import { loadHubNames } from '../lib/hubStudents'
+import { loadHubInfo } from '../lib/hubStudents'
 import { exportNeis, exportRoster, exportTimetable, exportBackup, exportMeeting } from '../lib/exporters'
 import SlotGrid from '../components/SlotGrid'
 import DataStep from '../components/DataStep'
@@ -108,6 +108,8 @@ export default function Workspace() {
   // StudentHub에서 찾은 학생 이름 — 원본 파일에 이름이 없는 학생만. 서버 저장본에도 덧입혀 '수정함'으로 잡히지 않게 한다
   const hubNamesRef = useRef({})
   const [hubLoaded, setHubLoaded] = useState(false)
+  // StudentHub에서 위탁(직업반) 상태인 학생 학번 — 1단계에서 「위탁 지정」을 권한다
+  const [hubConsigned, setHubConsigned] = useState([])
 
   // 작업 문서 실시간 구독 — 처음 한 번은 그대로 연다
   useEffect(() => {
@@ -140,7 +142,8 @@ export default function Workspace() {
   useEffect(() => {
     if (!project || hubLoaded) return
     setHubLoaded(true)
-    loadHubNames(schoolId, project).then((names) => {
+    loadHubInfo(schoolId, project).then(({ names, consigned }) => {
+      setHubConsigned(consigned)
       const n = Object.keys(names).length
       if (!n) return
       hubNamesRef.current = names
@@ -561,8 +564,9 @@ export default function Workspace() {
   // 수정 중에 다른 사람이 저장함 — 저장하면 합쳐진다
   const behind = dirty && live && base && live.revision !== base.revision
 
+  const consignedCount = (project.excluded || []).filter((x) => x.consigned).length
   const stepBadge = [
-    project.excluded?.length ? { badge: `제외 ${project.excluded.length}`, badgeColor: 'default' } : {},
+    project.excluded?.length ? { badge: consignedCount ? `위탁 ${consignedCount} · 제외 ${project.excluded.length - consignedCount}` : `제외 ${project.excluded.length}`, badgeColor: 'default' } : {},
     validation.separationViolations.length || validation.sizeIssues.length ? { badge: validation.separationViolations.length + validation.sizeIssues.length, badgeColor: 'warning' } : {},
     validation.unassigned.length + validation.conflicts.length ? { badge: validation.unassigned.length + validation.conflicts.length, badgeColor: 'error' } : {},
     {},
@@ -737,7 +741,7 @@ export default function Workspace() {
 
       {/* ── 본문 ── */}
       <Box sx={{ flex: 1, minHeight: 0 }}>
-        {step === 0 && <DataStep project={project} onChange={commit} onNext={() => setStep(1)} />}
+        {step === 0 && <DataStep project={project} onChange={commit} onNext={() => setStep(1)} hubConsigned={hubConsigned} />}
         {step === 1 && (
           <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <Box sx={{ flex: 1, minHeight: 0 }}>

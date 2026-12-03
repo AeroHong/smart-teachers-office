@@ -15,7 +15,7 @@
  *   requests:   { [studentId]: [subjectIdx, ...] },         // 오름차순
  *   assignment: { [studentId]: [sectionIdx|null, ...] },    // requests와 같은 순서
  *   lockedStudents: [studentId], manualStudents: [studentId],
- *   excluded: [{ id, reason }],
+ *   excluded: [{ id, reason, consigned?, picks? }],   // consigned = 직업위탁교육 대상(picks = 보관한 신청 과목)
  *   entryYear, folder, names: { [studentId]: 이름 }, studentInfo: { [studentId]: [원본 정보 열 값] }, infoCols: [col],
  *   solveLogs: [{ id, title, at, byName, summary, ok, settings, result, lines }],   // 배정 기록(최근 5회)
  *   headerRows: [{ cells: [...] }], headerMerges: [{ s:{r,c}, e:{r,c} }], subjectCols: [col, ...],
@@ -428,6 +428,8 @@ export function createProject(parsed, {
 
 export function setStudentPicks(project, sid, picks) {
   const sorted = [...new Set(picks)].sort((a, b) => a - b)
+  // 위탁 학생은 배정 대상으로 되돌리지 않고 보관한 신청 과목만 고친다
+  if (isConsigned(project, sid)) return { ...project, excluded: project.excluded.map((x) => (x.id === sid ? { ...x, picks: sorted } : x)) }
   const requests = { ...project.requests }
   const assignment = { ...project.assignment }
   let excluded = (project.excluded || []).filter((x) => x.id !== sid)
@@ -448,7 +450,7 @@ export function setStudentPicks(project, sid, picks) {
 }
 
 export function toggleStudentPick(project, sid, s) {
-  const cur = project.requests[sid] || []
+  const cur = isConsigned(project, sid) ? consignedPicks(project, sid) : project.requests[sid] || []
   return setStudentPicks(project, sid, cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s])
 }
 
@@ -472,6 +474,58 @@ export function removeStudent(project, sid) {
       .map((r) => ({ ...r, students: r.students.filter((x) => x !== sid) }))
       .filter((r) => r.students.length >= 2),
   }
+}
+
+// ── 직업위탁교육 대상 — 분반 명렬에서 빼고 신청 과목은 보관 ─────────────────
+// 제외 명단에 { id, reason: '위탁교육', consigned: true, picks: [과목 번호] }로 둔다.
+// requests에서 빠지므로 배정 실행·분반 명단·StudentHub 가져오기에서 모두 빠지고,
+// 수강신청 원본 양식 내보내기에는 다른 제외 학생처럼 과목 칸이 빈 줄로 남는다. 해제하면 picks로 되돌린다.
+
+export const CONSIGN_REASON = '위탁교육'
+
+export function isConsigned(project, sid) {
+  return (project.excluded || []).some((x) => x.id === sid && x.consigned)
+}
+
+export function consignedIds(project) {
+  return (project.excluded || []).filter((x) => x.consigned).map((x) => x.id).sort()
+}
+
+/** 위탁 학생이 신청했던 과목(보관본) */
+export function consignedPicks(project, sid) {
+  return (project.excluded || []).find((x) => x.id === sid && x.consigned)?.picks || []
+}
+
+/** 위탁 지정 — 배정·고정·수동 표시·분리 규칙에서 빠지고 신청 과목은 보관한다. 없는 학번·이미 위탁이면 그대로 */
+export function consignStudent(project, sid) {
+  if (isConsigned(project, sid)) return project
+  const picks = project.requests[sid]
+  if (!picks && !(project.excluded || []).some((x) => x.id === sid)) return project
+  const p = removeStudent(project, sid)
+  return { ...p, excluded: [...p.excluded, { id: sid, reason: CONSIGN_REASON, consigned: true, picks: [...(picks || [])] }] }
+}
+
+export function consignStudents(project, sids) {
+  return sids.reduce((p, sid) => consignStudent(p, sid), project)
+}
+
+/** 위탁 해제 — 보관한 신청 과목으로 되돌린다(분반은 미배정). 과목이 없으면 '신청 과목 없음' 제외로 */
+export function unconsignStudent(project, sid) {
+  if (!isConsigned(project, sid)) return project
+  const picks = consignedPicks(project, sid).filter((s) => s >= 0 && s < project.subjects.length)
+  const p = { ...project, excluded: project.excluded.filter((x) => x.id !== sid) }
+  return setStudentPicks(p, sid, picks)
+}
+
+/**
+ * 분반 수를 다시 계산하면 바뀌는 과목(직접 고친 과목·고정 과목 제외) — 위탁 지정 등으로 신청 인원이 바뀐 뒤 안내용.
+ * @returns {{ s, name, from, to }[]}
+ */
+export function recalcPreview(project) {
+  const after = recalcSections(project)
+  return project.subjects
+    .map((subj, s) => ({ s, name: subj.name, from: subj.sections, to: after.subjects[s].sections }))
+    .filter((x) => x.from !== x.to)
 }
 
 /** 전체 학번(배정 대상 + 제외) 정렬 */
@@ -1162,7 +1216,7 @@ export function mergeProject(base, mine, latest, labelOf = (sid) => sid) {
     return {
       r: p.requests?.[sid] ?? null,
       a: p.assignment?.[sid] ?? null,
-      ex: ex ? ex.reason : null,
+      ex: ex ? (({ id, ...rest }) => rest)(ex) : null,
       n: p.names?.[sid] ?? null,
     }
   }
@@ -1180,7 +1234,7 @@ export function mergeProject(base, mine, latest, labelOf = (sid) => sid) {
     const u = pick3(unitOf(base, sid), unitOf(mine, sid), unitOf(latest, sid),
       () => conflicts.push(`${labelOf(sid)} 신청·배정 — 둘 다 고쳐서 최신본을 남겼습니다.`))
     if (u.r) { requests[sid] = u.r; assignment[sid] = u.a || u.r.map(() => null) }
-    if (u.ex !== null) excluded.push({ id: sid, reason: u.ex })
+    if (u.ex !== null) excluded.push(typeof u.ex === 'string' ? { id: sid, reason: u.ex } : { id: sid, ...u.ex })
     if (u.n !== null) nameMap[sid] = u.n
   }
   // 제외 명단은 최신본 순서를 살린다
@@ -1470,6 +1524,7 @@ export function meetingReport(project) {
     status: {
       students: Object.keys(project.requests).length,
       excluded: (project.excluded || []).length,
+      consigned: (project.excluded || []).filter((x) => x.consigned).length,
       subjects: project.subjects.length,
       sections: project.subjects.reduce((a, x) => a + x.sections, 0),
       groups: project.slots.join(''),
@@ -1518,33 +1573,48 @@ export function hubGradesOf(ids) {
  * @returns { [학번]: 이름 } — 학년도를 알면 (학년도, 학번)이 맞는 학생, 모르면 그 학번을 쓴 학생이 한 명일 때만
  */
 export function namesFromHub(ids, docs, entryYear) {
-  const byYear = new Map()   // `${year}:${id}` → Set(name)
-  const byId = new Map()     // id → Set(name)
-  const put = (year, id, name) => {
-    if (!id || !name) return
-    if (year) {
-      const k = `${year}:${id}`
-      if (!byYear.has(k)) byYear.set(k, new Set())
-      byYear.get(k).add(name)
-    }
-    if (!byId.has(id)) byId.set(id, new Set())
-    byId.get(id).add(name)
+  const out = {}
+  for (const [sid, d] of Object.entries(matchHubDocs(ids, docs, entryYear, (d) => String(d.name || '').trim()))) out[sid] = String(d.name).trim()
+  return out
+}
+
+/**
+ * 학번 → StudentHub 학생 문서. keyOf로 같은 학생을 판정해(이름) 한 사람으로 정해질 때만 넣는다.
+ * 학년도를 알면 (학년도, 학번)이 맞는 학생, 모르면 그 학번을 쓴 학생이 한 명일 때만.
+ */
+function matchHubDocs(ids, docs, entryYear, keyOf) {
+  const byYear = new Map()   // `${year}:${id}` → Map(key → doc)
+  const byId = new Map()     // id → Map(key → doc)
+  const put = (map, k, key, d) => {
+    if (!map.has(k)) map.set(k, new Map())
+    map.get(k).set(key, d)
+  }
+  const add = (year, id, key, d) => {
+    if (!id) return
+    if (year) put(byYear, `${year}:${id}`, key, d)
+    put(byId, id, key, d)
   }
   for (const d of docs || []) {
-    const name = String(d.name || '').trim()
-    if (!name) continue
-    put(Number(d.year) || null, d.studentId ? String(d.studentId) : placeId(d), name)
-    for (const [y, p] of Object.entries(d.placements || {})) put(Number(y) || null, placeId(p), name)
-    if (d.nextPlacement) put(Number(d.nextPlacement.year) || null, placeId(d.nextPlacement), name)
+    const key = keyOf(d)
+    if (!key) continue
+    add(Number(d.year) || null, d.studentId ? String(d.studentId) : placeId(d), key, d)
+    for (const [y, p] of Object.entries(d.placements || {})) add(Number(y) || null, placeId(p), key, d)
+    if (d.nextPlacement) add(Number(d.nextPlacement.year) || null, placeId(d.nextPlacement), key, d)
   }
   const out = {}
   for (const sid of ids) {
     const id = String(sid)
     const y = idYear(id, entryYear)
-    const set = y ? byYear.get(`${y}:${id}`) : byId.get(id)
-    if (set && set.size === 1) out[id] = [...set][0]
+    const m = y ? byYear.get(`${y}:${id}`) : byId.get(id)
+    if (m && m.size === 1) out[id] = [...m.values()][0]
   }
   return out
+}
+
+/** StudentHub에서 위탁(status 'consigned') 상태인 학생의 학번(작업 학번 기준) */
+export function consignedFromHub(ids, docs, entryYear) {
+  const m = matchHubDocs(ids, docs, entryYear, (d) => d.name || d.id || JSON.stringify([d.year, d.grade, d.class, d.number]))
+  return Object.entries(m).filter(([, d]) => d.status === 'consigned').map(([sid]) => sid).sort()
 }
 
 /** 이름이 없는 학생만 StudentHub 이름으로 채운다(원본 파일 이름이 우선) */

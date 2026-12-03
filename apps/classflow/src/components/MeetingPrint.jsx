@@ -39,7 +39,7 @@ export default function MeetingPrint({ project, onDone }) {
   ))
 
   const statusItems = [
-    `학생 ${st.students}명${st.excluded ? ` (제외 ${st.excluded}명)` : ''}`,
+    `학생 ${st.students}명${st.excluded ? ` (${[st.consigned && `위탁 ${st.consigned}명`, st.excluded - (st.consigned || 0) && `제외 ${st.excluded - (st.consigned || 0)}명`].filter(Boolean).join(' · ')})` : ''}`,
     `과목 ${st.subjects}개 · 분반 ${st.sections}개 · 그룹 ${st.groups}`,
     `분반 최대 ${st.maxSize ?? '-'}명(${MODE[st.maxMode] || '-'})${st.minSize ? ` · 최소 ${st.minSize}명(${MODE[st.minMode] || '-'})` : ''}`,
     r.showFree && `공강 ${st.totalFree}개${st.freeMax !== null ? ` · 그룹당 최대 ${st.freeMax}명` : ''}`,

@@ -158,7 +158,7 @@ export async function exportMeeting(project) {
   ws.addRow([`${r.title}`]).font = { bold: true, size: 14 }
   ws.addRow([`${r.term} · ${r.date} 기준`]).font = { color: { argb: 'FF5B6B7C' } }
   ws.addRow([[
-    `학생 ${st.students}명`, `분반 ${st.sections}개 · 그룹 ${st.groups}`,
+    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 별도)` : ''}`, `분반 ${st.sections}개 · 그룹 ${st.groups}`,
     `분반 최대 ${st.maxSize ?? '-'}명(${MODE[st.maxMode] || '-'})${st.minSize ? ` · 최소 ${st.minSize}명` : ''}`,
     r.showFree && `공강 ${st.totalFree}개${st.freeMax !== null ? ` · 그룹당 최대 ${st.freeMax}명` : ''}`,
     `미배정 ${st.unassigned}명`, st.conflicts && `충돌 ${st.conflicts}명`, `분반 편차 최대 ${st.worstSpread}명`,

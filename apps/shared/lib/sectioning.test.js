@@ -15,6 +15,7 @@ import {
   setGroupCount, freeCounts, hasFree, totalFree, maxPicks, matchSeparations, meetingReport,
   explainUnassigned, diagnoseKey, solverSeparations, diagnoseBaseline,
   parseStudentQuery, matchStudentQuery, searchStudents,
+  consignStudent, consignStudents, unconsignStudent, isConsigned, consignedIds, consignedPicks, recalcPreview, CONSIGN_REASON,
 } from './sectioning.js'
 
 // 실제 나이스 수강신청 일괄등록 파일과 같은 모양(1행 학년·학기, 2행 칸막이 병합, 3행 과목명)
@@ -524,6 +525,18 @@ test('StudentHub 이름 — (학년도, 학번)으로 찾고, 원본 이름이 �
   assert.equal(studentLabel(p, '10109'), '10109')
 })
 
+test('StudentHub 위탁 상태 — 작업 학번(신청 당시)으로 찾은 학생 중 status consigned', async () => {
+  const { consignedFromHub } = await import('./sectioning.js')
+  const docs = [
+    { id: 'a', name: '김하나', year: 2026, studentId: '20315', status: 'consigned' },
+    { id: 'b', name: '이두리', year: 2026, studentId: '20316' },
+    // 다음 학년도 반편성 자리로도 찾는다
+    { id: 'c', name: '박세나', year: 2026, studentId: '20101', status: 'consigned', nextPlacement: { year: 2027, grade: 3, class: 1, number: 1 } },
+  ]
+  assert.deepEqual(consignedFromHub(['20315', '20316', '20101', '29999'], docs, 2025), ['20101', '20315'])
+  assert.deepEqual(consignedFromHub(['20315'], docs, 2024), [])   // 학년도가 다르면 다른 학생
+})
+
 // ── 배정 불가 진단 ──
 const diagOf = (p, unassigned) => ({
   unassigned,
@@ -607,4 +620,59 @@ test('여러 학생 검색 — 쉼표·줄바꿈·탭으로 나누고, 못 찾�
   assert.deepEqual(searchStudents(p, ids, '10101, 박민수, 99999'), { terms: ['10101', '박민수', '99999'], ids: ['10101', '10203'], missing: ['99999'] })
   assert.deepEqual(searchStudents(p, ids, '1020').ids, ['10203', '10204'])   // 검색어 하나는 예전처럼 부분 일치
   assert.deepEqual(searchStudents(p, ids, ' ').ids, ids)
+})
+
+test('위탁 지정 — 배정·명단·솔버에서 빠지고 신청 과목은 보관, 해제하면 되돌린다', () => {
+  let p = solvedProject()
+  p = { ...p, lockedStudents: ['10101'], manualStudents: ['10101'], separations: [{ id: 'r', students: ['10101', '10103'] }] }
+  const q = consignStudent(p, '10101')
+  assert.equal(isConsigned(q, '10101'), true)
+  assert.equal(q.requests['10101'], undefined)
+  assert.equal(q.assignment['10101'], undefined)
+  assert.deepEqual(consignedPicks(q, '10101'), [0, 1, 3])
+  assert.deepEqual(q.excluded.find((x) => x.id === '10101'), { id: '10101', reason: CONSIGN_REASON, consigned: true, picks: [0, 1, 3] })
+  assert.deepEqual(q.lockedStudents, [])
+  assert.deepEqual(q.separations, [])                       // 2명 미만이 된 규칙은 사라진다
+  assert.deepEqual(toSolverInput(q).students.map((x) => x.id).sort(), ['10102', '10103'])
+  assert.ok(!rosterGroups(q).some((g) => g.students.includes('10101')))
+  // 원본 양식 내보내기: 줄은 남고 과목 칸은 빈다
+  const row = neisExportRows(q).rows.find((r) => r[0] === 10101)
+  assert.ok(row)
+  assert.ok(row.slice(1).every((v) => v === null))
+  // 위탁 중에 신청 과목을 고치면 보관본만 바뀐다
+  const q2 = setStudentPicks(q, '10101', [0, 3])
+  assert.equal(isConsigned(q2, '10101'), true)
+  assert.deepEqual(consignedPicks(q2, '10101'), [0, 3])
+  assert.deepEqual(consignedPicks(toggleStudentPick(q, '10101', 1), '10101'), [0, 3])
+  // 해제
+  const r = unconsignStudent(q, '10101')
+  assert.equal(isConsigned(r, '10101'), false)
+  assert.deepEqual(r.requests['10101'], [0, 1, 3])
+  assert.deepEqual(r.assignment['10101'], [null, null, null])
+  assert.ok(!r.excluded.some((x) => x.id === '10101'))
+  // 신청 과목 없는 제외 학생도 위탁으로 바꾸고, 해제하면 다시 '신청 과목 없음'
+  const e = consignStudent(q, '10104')
+  assert.deepEqual(consignedIds(e), ['10101', '10104'])
+  assert.equal(unconsignStudent(e, '10104').excluded.find((x) => x.id === '10104').reason, '신청 과목 없음')
+  // 없는 학번·중복 지정은 그대로
+  assert.equal(consignStudent(q, '99999'), q)
+  assert.equal(consignStudent(q, '10101'), q)
+  assert.deepEqual(consignedIds(consignStudents(p, ['10101', '10102'])), ['10101', '10102'])
+})
+
+test('위탁 지정 — 공동 작업 합치기에서 보관한 과목이 유지된다', () => {
+  const base = solvedProject()
+  const mine = consignStudent(base, '10101')
+  const latest = { ...base, title: '다른 사람이 제목만 고침' }
+  const m = mergeProject(base, mine, latest).project
+  assert.equal(isConsigned(m, '10101'), true)
+  assert.deepEqual(consignedPicks(m, '10101'), [0, 1, 3])
+  assert.equal(m.requests['10101'], undefined)
+})
+
+test('분반 수 다시 계산 미리보기 — 신청 인원이 줄면 줄일 수 있는 과목', () => {
+  const p = createProject(parseEnrollmentRows(ROWS, MERGES), { maxSize: 1 })
+  assert.deepEqual(recalcPreview(p), [])
+  const q = consignStudent(p, '10101')                  // 기하 2명 → 1명
+  assert.deepEqual(recalcPreview(q).find((x) => x.name === '기하'), { s: 0, name: '기하', from: 2, to: 1 })
 })
