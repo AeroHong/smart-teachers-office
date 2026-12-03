@@ -2226,3 +2226,26 @@ test('[시험 안내] 쓴 사람은 본인, 정해진 필드만', async () => {
   await assertFails(setDoc(qnaDoc(as(C), 'q5'), qnaData(C, { order: '1' })))
   await assertFails(setDoc(qnaDoc(as(C), 'q6'), qnaData(C, { a: 'x'.repeat(4001) })))
 })
+
+// ── 연수 서명부 — 서명 지우기(주관자·관리자) ──────────────────────
+test('연수 서명: 본인만 쓰고, 주관자·관리자는 남의 서명을 지울 수 있다', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore()
+    await setDoc(doc(db, ...path('trainings', 't1')), { title: '연수', createdBy: A, members: [], status: 'open' })
+    await setDoc(doc(db, ...path('trainings', 't1', 'signatures', B)), { uid: B, name: 'B' })
+    await setDoc(doc(db, ...path('trainings', 't1', 'signatures', 'x_guest')), { uid: null, name: '외부', via: 'guest' })
+  })
+  const asA = env.authenticatedContext(A).firestore()
+  const asC = env.authenticatedContext(C).firestore()
+  const asAdmin = env.authenticatedContext(ADMIN).firestore()
+  // 쓰기는 본인 문서만
+  await assertSucceeds(setDoc(doc(asC, ...path('trainings', 't1', 'signatures', C)), { uid: C, name: 'C' }))
+  await assertFails(setDoc(doc(asC, ...path('trainings', 't1', 'signatures', B)), { uid: B, name: '가짜' }))
+  await assertFails(setDoc(doc(asA, ...path('trainings', 't1', 'signatures', 'x_new')), { name: '외부' }))
+  // 지우기: 주관자 A·관리자 O, 다른 교사 C X
+  await assertFails(deleteDoc(doc(asC, ...path('trainings', 't1', 'signatures', B))))
+  await assertSucceeds(deleteDoc(doc(asA, ...path('trainings', 't1', 'signatures', 'x_guest'))))
+  await assertSucceeds(deleteDoc(doc(asAdmin, ...path('trainings', 't1', 'signatures', B))))
+  // 본인 서명은 본인이 지울 수 있다(예전과 같음)
+  await assertSucceeds(deleteDoc(doc(asC, ...path('trainings', 't1', 'signatures', C))))
+})

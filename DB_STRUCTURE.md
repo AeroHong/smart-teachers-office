@@ -634,22 +634,27 @@ UI에서는 매칭 실패한 과목이 주황색 외곽선 Chip으로 표시된�
 ---
 
 #### `/schools/{schoolId}/trainings/{trainingId}`
-연수 서명부
+연수 서명부 ([TRAINING.md](./TRAINING.md))
 
-**필드:** (쓰기: `apps/portal/src/pages/training/TrainingCreate.jsx:110`)
+**필드:** (쓰기: `TrainingCreate.jsx`, 서명·지우기·설정은 `apps/portal/src/pages/training/trainingActions.js`, 로그인 없이 서명은 `functions/trainingGuestSign.js`)
 - `title` (string), `date` (string), `startTime`, `endTime` (string), `location`, `description` (string)
 - `members` (array<{ uid?, name, email?, staffType? }>) - 서명 대상자 명단 ← 이전 문서의 `participants` 아님
-- `signedCount` (number) - 서명 완료 수 (서명 시 재계산)
-- `status` (string) - `open`
+  · 명단 한 사람의 열쇠 `memberKey` = `uid`, 외부 인원(uid 없음)은 `x_` + 이름·이메일 해시(`apps/shared/lib/trainingSign.js`). 서명 문서 id·`notes`·`signedMap`의 키
+- `signedCount` (number) - 서명 완료 수 = `signedMap` 키 개수(2026-12-03부터 서명·지우기 때 함께 고침)
+- `signedMap` ({ [memberKey]: { via: 'login'|'guest', device? } }) - 서명 요약(2026-12-03). QR 화면이 서명 여부·같은 기기를 이것만 보고 판단한다. 없는 예전 연수는 처음 서명·QR 열기 때 서명 문서로 만든다
+- `guestSign` ({ enabled, token }) - 로그인 없이 서명받기(2026-12-03). 주관자가 QR 창에서 켬, `token`은 QR 주소 `?s={schoolId}&k={token}`. 새로 만들면 예전 QR 무효
+- `notes` ({ [memberKey]: 비고 })
+- `status` (string) - `open` | `closed`
 - `createdBy` (string), `createdByName` (string), `createdAt` (timestamp)
 
-**하위 컬렉션:** `/signatures/{uid}` — `{ uid, name, email, signedAt, signatureData }`
-(`signatureData` = PNG data URL, `TrainingSign.jsx:197`)
+**하위 컬렉션:** `/signatures/{memberKey}` — `{ uid|null, key, name, email, signedAt, signatureData, via: 'login'|'guest', deviceId?, userAgent? }`
+(`signatureData` = PNG data URL. `via: 'guest'`는 로그인 없이 QR — Cloud Function `trainingGuestSign`이 Admin SDK로 쓴다. `deviceId` = 서명한 브라우저에 저장한 무작위 기기 번호, 같은 기기 여러 명 서명 표시용)
 
 **접근 권한:**
 - Read: 슈퍼 어드민, 소속 교사
 - Create/Update: 슈퍼 어드민, 소속 교사
 - Delete: 슈퍼 어드민, 관리자, 생성자
+- signatures: 쓰기는 본인(uid = 문서 id)만, **삭제는 본인·연수 주관자(createdBy)·관리자**(서명 지우기, 2026-12-03)
 
 ---
 

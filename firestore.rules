@@ -1097,6 +1097,10 @@ service cloud.firestore {
           allow read: if isSuperAdmin() || isTeacher(schoolId);
           allow write: if isSuperAdmin() ||
             (isTeacher(schoolId) && request.auth.uid == signatureId);
+          // 서명 지우기 — 연수 주관자(만든 사람)·관리자. 로그인 없이(QR) 한 서명은 Cloud Function(trainingGuestSign)이 쓴다
+          allow delete: if isAdmin() ||
+            (isTeacher(schoolId) &&
+             get(/databases/$(database)/documents/schools/$(schoolId)/trainings/$(trainingId)).data.createdBy == request.auth.uid);
         }
       }
 

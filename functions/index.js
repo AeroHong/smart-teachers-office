@@ -57,6 +57,9 @@ const groupMigrations = require('./migrations/migrateStudentGroups')
 exports.migrateStudentGroups = groupMigrations.migrateStudentGroups
 
 // 소속·직군을 인증 토큰에 심는다 — Storage 규칙이 Firestore를 읽지 않아도 되게
+// 연수 서명부 — 로그인 없이 서명(QR)
+exports.trainingGuestSign = require('./trainingGuestSign').trainingGuestSign
+
 const userClaims = require('./userClaims')
 exports.syncUserClaims = userClaims.syncUserClaims
 exports.refreshMyClaims = userClaims.refreshMyClaims

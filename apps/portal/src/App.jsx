@@ -243,7 +243,8 @@ export default function App() {
           {/* ── 연수 서명부 ── */}
           <Route path="/training"              element={<ProtectedRoute anyUser><TrainingList /></ProtectedRoute>} />
           <Route path="/training/new"          element={<ProtectedRoute anyUser><TrainingCreate /></ProtectedRoute>} />
-          <Route path="/training/:id/sign"     element={<ProtectedRoute anyUser><TrainingSign /></ProtectedRoute>} />
+          {/* QR 서명은 로그인 없이도 열린다 — 로그인돼 있으면 본인, 아니면 「로그인 없이 서명」(TrainingSign) */}
+          <Route path="/training/:id/sign"     element={<TrainingSign />} />
           <Route path="/training/:id"          element={<ProtectedRoute anyUser><TrainingDetail /></ProtectedRoute>} />
 
           {/* ── 슈퍼 어드민 ── */}

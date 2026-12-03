@@ -14,9 +14,13 @@ import Dialog from '@mui/material/Dialog'
 import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
+import Switch from '@mui/material/Switch'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Alert from '@mui/material/Alert'
+import Tooltip from '@mui/material/Tooltip'
 import { QRCodeCanvas } from 'qrcode.react'
 import {
-  doc, getDoc, collection, onSnapshot, setDoc, serverTimestamp,
+  doc, collection, onSnapshot,
   updateDoc, deleteDoc, getDocs, query, orderBy,
 } from 'firebase/firestore'
 import { db } from '@shared/lib/firebase'
@@ -25,6 +29,8 @@ import { STAFF_TYPE_STYLE } from '@shared/lib/staffType'
 import Layout from '../../components/Layout'
 import { loadMembers, filterBySearch } from './trainingUtils'
 import StaffTypeBulkAdd from './StaffTypeBulkAdd'
+import { memberKey, signUrl, deviceGroups, circled } from '@shared/lib/trainingSign'
+import { saveLoginSignature, deleteSignature, setGuestSign, saveNote as saveNoteDoc } from './trainingActions'
 
 export default function TrainingDetail() {
   const { id } = useParams()
@@ -41,12 +47,13 @@ export default function TrainingDetail() {
   const isAdmin = role === 'admin' || role === 'school_admin'
   const isOwner = training?.createdBy === user?.uid
 
+  // 연수 문서 실시간 — 서명 수·로그인 없이 서명받기 상태가 바로 반영된다
   useEffect(() => {
     if (!schoolId) return
-    getDoc(doc(db, 'schools', schoolId, 'trainings', id)).then(d => {
-      if (d.exists()) setTraining({ id: d.id, ...d.data() })
+    return onSnapshot(doc(db, 'schools', schoolId, 'trainings', id), (d) => {
+      setTraining(d.exists() ? { id: d.id, ...d.data() } : null)
       setLoading(false)
-    })
+    }, () => setLoading(false))
   }, [id, schoolId])
 
   useEffect(() => {
@@ -154,6 +161,7 @@ export default function TrainingDetail() {
         <QrPrintModal
           training={training}
           id={id}
+          schoolId={schoolId}
           onClose={() => setQrPrintOpen(false)}
         />
       )}
@@ -232,9 +240,17 @@ function EditDialog({ training, id, schoolId, onSave, onClose }) {
 
 // ── QR 인쇄 모달 ──────────────────────────────────────────────────────────────
 
-function QrPrintModal({ training, id, onClose }) {
-  const qrUrl = `${window.location.origin}/training/${id}/sign`
+function QrPrintModal({ training, id, schoolId, onClose }) {
+  const qrUrl = signUrl(window.location.origin, schoolId, id, training)
+  const guestOn = !!training.guestSign?.enabled
+  const [busy, setBusy] = useState(false)
   const canvasWrapRef = useRef(null)
+
+  const toggleGuest = async (enabled, renew = false) => {
+    setBusy(true)
+    try { await setGuestSign({ schoolId, id, training, enabled, renew }) } catch (e) { console.error(e); alert('설정을 바꾸지 못했습니다.') }
+    setBusy(false)
+  }
 
   const handlePrint = () => {
     const canvas = canvasWrapRef.current?.querySelector('canvas')
@@ -247,12 +263,12 @@ function QrPrintModal({ training, id, onClose }) {
         body{margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;font-family:sans-serif;padding:40px;box-sizing:border-box;}
         h1{font-size:1.5rem;text-align:center;margin-bottom:2rem;word-break:keep-all;line-height:1.4;}
         img{width:260px;height:260px;display:block;margin-bottom:2rem;}
-        p{font-size:1.1rem;color:#555;}
+        p{font-size:1.1rem;color:#555;text-align:center;line-height:1.6;}
       </style></head>
       <body>
         <h1>${training.title}</h1>
         <img src="${qrDataUrl}" alt="QR" />
-        <p>서명 부탁드립니다.</p>
+        <p>서명 부탁드립니다.${guestOn ? '<br>로그인하지 않아도 내 이름을 골라 서명할 수 있습니다.' : ''}</p>
         <script>window.onload=function(){window.print();}<\/script>
       </body></html>`)
     win.document.close()
@@ -262,6 +278,23 @@ function QrPrintModal({ training, id, onClose }) {
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>QR 코드 인쇄</DialogTitle>
       <DialogContent>
+        <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 1.5, px: 1.5, py: 1, mb: 1 }}>
+          <FormControlLabel
+            control={<Switch checked={guestOn} disabled={busy} onChange={(e) => toggleGuest(e.target.checked)} />}
+            label={<Typography fontWeight={700} fontSize="0.92rem">로그인 없이 서명받기</Typography>}
+          />
+          <Typography fontSize="0.78rem" color="text.secondary">
+            켜면 휴대폰에서 로그인하지 않아도 명단에서 이름을 골라 서명할 수 있습니다(로그인한 분은 본인 이름으로 바로).
+            연수 중에만 켜 두고, 끝나면 끄거나 마감하세요. 같은 기기에서 여러 명이 서명하면 서명 현황에 묶여 표시됩니다.
+          </Typography>
+          {guestOn && (
+            <Button size="small" sx={{ mt: 0.5, px: 0 }} disabled={busy}
+              onClick={() => { if (window.confirm('QR을 새로 만들까요? 예전에 인쇄·공유한 QR로는 더 이상 로그인 없이 서명할 수 없습니다.')) toggleGuest(true, true) }}>
+              QR 새로 만들기(예전 QR 무효)
+            </Button>
+          )}
+        </Box>
+        {training.status === 'closed' && <Alert severity="info" sx={{ mb: 1 }}>마감된 연수입니다. 재개해야 서명할 수 있습니다.</Alert>}
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 2, gap: 2 }}>
           <Typography fontSize="1rem" fontWeight={700} textAlign="center">
             {training.title}
@@ -269,7 +302,9 @@ function QrPrintModal({ training, id, onClose }) {
           <Box ref={canvasWrapRef}>
             <QRCodeCanvas value={qrUrl} size={220} />
           </Box>
-          <Typography fontSize="0.88rem" color="text.secondary">서명 부탁드립니다.</Typography>
+          <Typography fontSize="0.88rem" color="text.secondary">
+            {guestOn ? '로그인 없이도 서명할 수 있는 QR입니다.' : '서명 부탁드립니다. (로그인 필요)'}
+          </Typography>
           <Typography fontSize="0.74rem" color="text.disabled" sx={{ wordBreak: 'break-all' }}>
             {qrUrl}
           </Typography>
@@ -287,9 +322,25 @@ function QrPrintModal({ training, id, onClose }) {
 
 function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
   const members = training.members ?? []
-  const signedCount = Object.keys(signatures).length
+  // 서명·비고는 명단 열쇠(memberKey — uid, 외부 인원은 이름·이메일 열쇠)로 찾는다
+  const sigOf = (m) => signatures[memberKey(m)]
+  const signedCount = members.filter((m) => sigOf(m)).length
+  // 같은 기기에서 여러 명이 서명한 묶음(로그인 없이 서명)
+  const devGroups = deviceGroups(Object.fromEntries(members.map((m) => [memberKey(m), sigOf(m)?.deviceId ? { device: sigOf(m).deviceId } : null]).filter(([, v]) => v)))
   const [exporting, setExporting] = useState('')  // '' | 'excel' | 'pdf'
-  const [notes, setNotes] = useState(training.notes ?? {})
+  const notes = training.notes ?? {}
+  const noteOf = (m) => notes[memberKey(m)] || ''
+  const sigMark = (m) => {
+    const sig = sigOf(m)
+    if (!sig) return ''
+    const g = devGroups[memberKey(m)]
+    return [sig.via === 'guest' ? 'QR' : '', g ? `같은 기기${circled(g.group)}` : ''].filter(Boolean).join(' · ')
+  }
+  const removeSig = async (m) => {
+    if (!window.confirm(`${m.name} 선생님의 서명을 지울까요?
+지우면 다시 서명할 수 있습니다.`)) return
+    try { await deleteSignature({ schoolId, id, key: memberKey(m) }) } catch (e) { console.error(e); alert('서명을 지우지 못했습니다.') }
+  }
   const [editingNote, setEditingNote] = useState(null)
   const [noteText, setNoteText] = useState('')
   const [colWidths, setColWidths] = useState([48, 140, 68, 155, 108, 130])
@@ -314,14 +365,9 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
   }
 
   const startEditNote = (uid, cur) => { setEditingNote(uid); setNoteText(cur || '') }
-  const saveNote = async (uid) => {
-    const trimmed = noteText.trim()
-    const newNotes = { ...notes }
-    if (trimmed) newNotes[uid] = trimmed
-    else delete newNotes[uid]
+  const saveNote = async (key) => {
     try {
-      await updateDoc(doc(db, 'schools', schoolId, 'trainings', id), { notes: newNotes })
-      setNotes(newNotes)
+      await saveNoteDoc({ schoolId, id, key, text: noteText.trim() })
     } catch { alert('비고 저장 중 오류가 발생했습니다.') }
     setEditingNote(null)
   }
@@ -367,16 +413,16 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
 
       for (let i = 0; i < members.length; i++) {
         const m = members[i]
-        const sig = signatures[m.uid]
+        const sig = sigOf(m)
         const rowIdx = i + 2
 
         const row = ws.addRow({
           no: i + 1,
           name: m.name,
           staffType: m.staffType || '',
-          signedAt: sig?.signedAt?.toDate().toLocaleString('ko-KR') ?? '(미서명)',
+          signedAt: sig ? `${sig.signedAt?.toDate().toLocaleString('ko-KR') ?? ''}${sigMark(m) ? ` (${sigMark(m)})` : ''}` : '(미서명)',
           sig: '',
-          note: notes[m.uid] || '',
+          note: noteOf(m),
         })
         row.height = ROW_H
         row.alignment = { vertical: 'middle' }
@@ -391,6 +437,8 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
           row.getCell('staffType').font = { color: { argb: 'FF0369A1' }, bold: true }
         } else if (m.staffType === '교직원') {
           row.getCell('staffType').font = { color: { argb: 'FF15803D' }, bold: true }
+        } else if (m.staffType === '강사') {
+          row.getCell('staffType').font = { color: { argb: 'FFB45309' }, bold: true }
         }
 
         if (sig?.signatureData) {
@@ -433,15 +481,15 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
     ].filter(Boolean).join(' · ')
 
     const rowsHtml = members.map((m, i) => {
-      const sig = signatures[m.uid]
-      const note = notes[m.uid] || ''
+      const sig = sigOf(m)
+      const note = noteOf(m)
       const status = sig ? 'signed' : note ? 'noted' : 'unsigned'
       const borderColor = status === 'signed' ? '#22c55e' : status === 'noted' ? '#94a3b8' : '#f59e0b'
       const sigCell = sig?.signatureData
         ? `<img src="${sig.signatureData}" style="max-height:32px;max-width:80px;display:block;">`
         : '<span style="color:#cbd5e1;">—</span>'
       const timeCell = sig
-        ? `<span style="color:#64748b;">${sig.signedAt?.toDate().toLocaleString('ko-KR') ?? ''}</span>`
+        ? `<span style="color:#64748b;">${sig.signedAt?.toDate().toLocaleString('ko-KR') ?? ''}</span>${sigMark(m) ? `<br><span style="color:#7c3aed;font-size:7pt;">${sigMark(m)}</span>` : ''}`
         : status === 'noted'
           ? '<span style="background:#f1f5f9;color:#64748b;padding:1px 5px;border-radius:3px;font-size:7.5pt;">불참(사유있음)</span>'
           : '<span style="background:#fef3c7;color:#b45309;padding:1px 5px;border-radius:3px;font-size:7.5pt;">미서명</span>'
@@ -590,8 +638,10 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
             명단이 비어 있습니다. 명단 편집 탭에서 추가하세요.
           </Box>
         ) : members.map((m, i) => {
-          const sig = signatures[m.uid]
-          const note = notes[m.uid] || ''
+          const sig = sigOf(m)
+          const note = noteOf(m)
+          const key = memberKey(m)
+          const mark = sigMark(m)
           const status = sig ? 'signed' : note ? 'noted' : 'unsigned'
           const borderColor = status === 'signed' ? '#22c55e' : status === 'noted' ? '#94a3b8' : '#f59e0b'
           return (
@@ -630,9 +680,22 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
               {/* 서명 일시 */}
               <Box sx={{ px: 1.5, display: 'flex', alignItems: 'center', borderRight: '1px solid #f1f5f9' }}>
                 {sig ? (
-                  <Typography fontSize="0.76rem" color="text.secondary">
-                    {sig.signedAt?.toDate().toLocaleString('ko-KR')}
-                  </Typography>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography fontSize="0.76rem" color="text.secondary">
+                      {sig.signedAt?.toDate().toLocaleString('ko-KR')}
+                    </Typography>
+                    {mark && (
+                      <Tooltip title={`${sig.via === 'guest' ? '로그인 없이 QR로 서명했습니다. ' : ''}${devGroups[key] ? `같은 기기에서 ${devGroups[key].size}명이 서명했습니다(같은 번호끼리 같은 기기).` : ''}`}>
+                        <Typography fontSize="0.7rem" fontWeight={700} sx={{ color: devGroups[key] ? '#b91c1c' : '#7c3aed' }}>{mark}</Typography>
+                      </Tooltip>
+                    )}
+                    {canManage && (
+                      <Typography component="button" onClick={() => removeSig(m)}
+                        sx={{ border: 0, p: 0, bgcolor: 'transparent', cursor: 'pointer', fontSize: '0.68rem', color: '#94a3b8', textDecoration: 'underline', '&:hover': { color: '#b91c1c' } }}>
+                        서명 지우기
+                      </Typography>
+                    )}
+                  </Box>
                 ) : (
                   <Box sx={{
                     display: 'inline-flex', alignItems: 'center', gap: 0.5,
@@ -656,14 +719,14 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
               </Box>
               {/* 비고 */}
               <Box sx={{ px: 1.5, display: 'flex', alignItems: 'center' }}>
-                {canManage && editingNote === m.uid ? (
+                {canManage && editingNote === key ? (
                   <TextField
                     size="small" autoFocus
                     value={noteText}
                     onChange={e => setNoteText(e.target.value)}
-                    onBlur={() => saveNote(m.uid)}
+                    onBlur={() => saveNote(key)}
                     onKeyDown={e => {
-                      if (e.key === 'Enter') saveNote(m.uid)
+                      if (e.key === 'Enter') saveNote(key)
                       if (e.key === 'Escape') setEditingNote(null)
                     }}
                     sx={{ width: '100%' }}
@@ -674,7 +737,7 @@ function SignatureStatus({ training, signatures, id, schoolId, canManage }) {
                     fontSize="0.76rem"
                     color={note ? '#475569' : '#cbd5e1'}
                     fontWeight={note ? 500 : 400}
-                    onClick={() => canManage && startEditNote(m.uid, note)}
+                    onClick={() => canManage && startEditNote(key, note)}
                     sx={{
                       cursor: canManage ? 'pointer' : 'default',
                       width: '100%',
@@ -736,23 +799,7 @@ function MySignature({ id, user, training, signatures, schoolId }) {
     setSaving(true)
     try {
       const dataUrl = canvasRef.current.getTrimmedCanvas().toDataURL('image/png')
-      await setDoc(
-        doc(db, 'schools', schoolId, 'trainings', id, 'signatures', myUid),
-        {
-          uid: myUid,
-          name: myMemberName,
-          email: user.email,
-          signedAt: serverTimestamp(),
-          signatureData: dataUrl,
-        }
-      )
-      const sigSnap = await getDocs(
-        collection(db, 'schools', schoolId, 'trainings', id, 'signatures')
-      )
-      await updateDoc(
-        doc(db, 'schools', schoolId, 'trainings', id),
-        { signedCount: sigSnap.size }
-      )
+      await saveLoginSignature({ schoolId, id, user, name: myMemberName, dataUrl })
       setShowPad(false)
     } catch {
       alert('서명 저장 중 오류가 발생했습니다.')
