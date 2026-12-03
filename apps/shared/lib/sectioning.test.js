@@ -525,6 +525,19 @@ test('StudentHub 이름 — (학년도, 학번)으로 찾고, 원본 이름이 �
   assert.equal(studentLabel(p, '10109'), '10109')
 })
 
+test('새 학번 — 반편성(nextPlacement)·전환 뒤 지금 자리·지난 자리', async () => {
+  const { newIdsFromHub } = await import('./sectioning.js')
+  // 2025입학생, 작업은 2027학년도 3학년(학번은 2026학년도 2학년 학번)
+  const before = [{ id: 'a', name: '김하나', year: 2026, studentId: '20315', nextPlacement: { year: 2027, grade: 3, class: 2, number: 7 } },
+    { id: 'b', name: '이두리', year: 2026, studentId: '20316' }]            // 반편성 아직
+  assert.deepEqual(newIdsFromHub(['20315', '20316'], before, 2025, 2027), { 20315: '30207' })
+  const after = [{ id: 'a', name: '김하나', year: 2027, studentId: '30207', placements: { 2026: { grade: 2, class: 3, number: 15 } } }]
+  assert.deepEqual(newIdsFromHub(['20315'], after, 2025, 2027), { 20315: '30207' })
+  const later = [{ id: 'a', name: '김하나', year: 2028, grade: 3, class: 2, number: 7, placements: { 2026: { grade: 2, class: 3, number: 15 }, 2027: { grade: 3, class: 2, number: 7 } } }]
+  assert.deepEqual(newIdsFromHub(['20315'], later, 2025, 2027), { 20315: '30207' })
+  assert.deepEqual(newIdsFromHub(['20315'], after, 2025, null), {})
+})
+
 test('StudentHub 위탁 상태 — 작업 학번(신청 당시)으로 찾은 학생 중 status consigned', async () => {
   const { consignedFromHub } = await import('./sectioning.js')
   const docs = [

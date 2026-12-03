@@ -1611,6 +1611,27 @@ function matchHubDocs(ids, docs, entryYear, keyOf) {
   return out
 }
 
+/**
+ * 학년도 targetYear의 학번(새 학번) — 작업 학번(수강신청 당시)으로 StudentHub 학생을 찾아
+ * 그 학년도 자리를 본다: 문서 자리(year) → 다음 반편성(nextPlacement) → 지난 자리(placements).
+ * StudentHub promotion.placementIn과 같은 순서. 자리가 없으면(반편성 전) 빠진다.
+ * @returns { [작업 학번]: 새 학번 }
+ */
+export function newIdsFromHub(ids, docs, entryYear, targetYear) {
+  const y = Number(targetYear)
+  if (!y) return {}
+  const m = matchHubDocs(ids, docs, entryYear, (d) => d.name || d.id || JSON.stringify([d.year, d.grade, d.class, d.number]))
+  const out = {}
+  for (const [sid, d] of Object.entries(m)) {
+    let id = null
+    if (Number(d.year) === y) id = d.studentId ? String(d.studentId) : placeId(d)
+    if (!id && Number(d.nextPlacement?.year) === y) id = placeId(d.nextPlacement)
+    if (!id) id = placeId(d.placements?.[y])
+    if (id) out[sid] = id
+  }
+  return out
+}
+
 /** StudentHub에서 위탁(status 'consigned') 상태인 학생의 학번(작업 학번 기준) */
 export function consignedFromHub(ids, docs, entryYear) {
   const m = matchHubDocs(ids, docs, entryYear, (d) => d.name || d.id || JSON.stringify([d.year, d.grade, d.class, d.number]))

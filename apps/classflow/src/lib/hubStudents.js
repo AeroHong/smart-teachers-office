@@ -5,7 +5,7 @@
  */
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { db } from '@shared/lib/firebase'
-import { hubGradesOf, namesFromHub, consignedFromHub } from '@shared/lib/sectioning'
+import { hubGradesOf, namesFromHub, consignedFromHub, newIdsFromHub } from '@shared/lib/sectioning'
 
 /**
  * 한 번 읽어 두 가지를 돌려준다.
@@ -38,4 +38,16 @@ export async function loadHubNames(schoolId, project) {
   if (!schoolId || !ids.length || !grades.length) return {}
   const snap = await getDocs(query(collection(db, 'schools', schoolId, 'students'), where('grade', 'in', grades)))
   return namesFromHub(ids, snap.docs.map((d) => d.data()), project.entryYear)
+}
+
+/**
+ * 새 학번 — 작업의 학년도(project.year) 자리(반편성 뒤 새 반·번호). 화면 「새 학번 보기」를 누를 때만 읽는다.
+ * 반환 { [작업 학번]: 새 학번 } (반편성 전이면 빠짐)
+ */
+export async function loadHubNewIds(schoolId, project) {
+  const ids = Object.keys(project.requests || {})
+  const grades = [...new Set([...hubGradesOf(ids), Number(project.grade)].filter((g) => g >= 1 && g <= 3))].sort()
+  if (!schoolId || !ids.length || !grades.length || !project.year) return {}
+  const snap = await getDocs(query(collection(db, 'schools', schoolId, 'students'), where('grade', 'in', grades)))
+  return newIdsFromHub(ids, snap.docs.map((d) => ({ id: d.id, ...d.data() })), project.entryYear, project.year)
 }

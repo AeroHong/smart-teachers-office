@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
+import { useAuth } from '@shared/contexts/AuthContext'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
+import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import LockIcon from '@mui/icons-material/Lock'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
@@ -10,6 +12,7 @@ import { blockColor } from './colors'
 import StudentDialog from './StudentDialog'
 import SeparationDialog from './SeparationDialog'
 import StudentSearchField from './StudentSearchField'
+import { loadHubNewIds } from '../lib/hubStudents'
 
 // 그룹 글자별 색 — 학생 표에서 어느 그룹인지 한눈에
 const SLOT_COLORS = ['#1d4ed8', '#047857', '#b45309', '#7c3aed', '#be123c', '#0e7490', '#4d7c0f', '#9333ea']
@@ -24,6 +27,25 @@ export default function StudentStep({ project, validation, selectedSection, onSe
   const [openSid, setOpenSid] = useState(null)
   const [unSubject, setUnSubject] = useState(null) // 이 과목 미배정 학생만
   const [sepOpen, setSepOpen] = useState(null) // null | { initial: [학번] }
+  // 새 학번(StudentHub 반편성 뒤 자리) — 누를 때만 한 번 읽는다. null = 안 봄, 'loading', { [학번]: 새 학번 }
+  const { schoolId } = useAuth()
+  const [newIds, setNewIds] = useState(null)
+  const [newIdMsg, setNewIdMsg] = useState('')
+  const toggleNewIds = async () => {
+    if (newIds && newIds !== 'loading') { setNewIds(null); setNewIdMsg(''); return }
+    setNewIds('loading')
+    try {
+      const m = await loadHubNewIds(schoolId, project)
+      const n = Object.keys(m).length
+      setNewIds(m)
+      setNewIdMsg(n ? `${project.year}학년도 새 학번 ${n}/${Object.keys(project.requests).length}명` : `${project.year || '?'}학년도 자리(반편성)가 아직 없습니다`)
+    } catch (e) {
+      console.error(e)
+      setNewIds(null)
+      setNewIdMsg('StudentHub에서 새 학번을 읽지 못했습니다')
+    }
+  }
+  const newIdOf = (sid) => (newIds && newIds !== 'loading' ? newIds[sid] : null)
 
   const blocks = useMemo(() => [...new Set(project.subjects.map((s) => s.block))], [project.subjects])
   const cols = useMemo(
@@ -54,7 +76,7 @@ export default function StudentStep({ project, validation, selectedSection, onSe
   })
   const effective = (filter === 'section' && !selectedSection) || (filter === 'unassignedSubject' && !unassignedOf[unSubject]) ? 'all' : filter
 
-  const gridCols = `${Object.keys(project.names || {}).length ? 140 : 80}px 60px repeat(${cols.length}, minmax(0, 1fr))`
+  const gridCols = `${(Object.keys(project.names || {}).length ? 140 : 80) + (newIds && newIds !== 'loading' ? 56 : 0)}px 60px repeat(${cols.length}, minmax(0, 1fr))`
   const idx = openSid ? list.indexOf(openSid) : -1
 
   return (
@@ -63,6 +85,11 @@ export default function StudentStep({ project, validation, selectedSection, onSe
         <Typography fontWeight={800}>학생별 배정</Typography>
         <Typography variant="body2" color="text.secondary">칸의 글자는 그룹(분반)입니다. 학생을 누르면 분반을 고칠 수 있습니다.</Typography>
         <Box sx={{ flex: 1 }} />
+        <Tooltip title={`StudentHub 반편성(학년도 전환) 뒤의 ${project.year || ''}학년도 학번을 옆에 보입니다. 작업의 학번은 바뀌지 않습니다.`}>
+          <Chip label={newIds === 'loading' ? '새 학번 읽는 중…' : newIds ? '새 학번 숨기기' : '새 학번 보기'} onClick={toggleNewIds}
+            color={newIds ? 'secondary' : 'default'} variant={newIds && newIds !== 'loading' ? 'filled' : 'outlined'} />
+        </Tooltip>
+        {newIdMsg && <Typography variant="caption" color="text.secondary">{newIdMsg}</Typography>}
         <StudentSearchField value={q} onChange={setQ} missing={search.missing} />
         {search.terms.length > 1 && search.ids.length >= 2 && (
           <Button size="small" variant="text" startIcon={<CallSplitIcon />}
@@ -129,7 +156,10 @@ export default function StudentStep({ project, validation, selectedSection, onSe
           return (
             <Box key={sid} onClick={() => setOpenSid(sid)}
               sx={{ display: 'grid', gridTemplateColumns: gridCols, borderBottom: '1px solid #f0f2f5', cursor: 'pointer', bgcolor: isProblem ? '#fff4f4' : 'transparent', '&:hover': { bgcolor: '#eaf2fc' } }}>
-              <Typography fontSize={13} fontWeight={700} sx={{ px: 1, py: 0.45 }} noWrap>{sid}{project.names?.[sid] && <Box component="span" sx={{ ml: 0.75, fontWeight: 500, color: 'text.secondary' }}>{project.names[sid]}</Box>}</Typography>
+              <Typography fontSize={13} fontWeight={700} sx={{ px: 1, py: 0.45 }} noWrap>
+                {sid}{project.names?.[sid] && <Box component="span" sx={{ ml: 0.75, fontWeight: 500, color: 'text.secondary' }}>{project.names[sid]}</Box>}
+                {newIdOf(sid) && <Box component="span" sx={{ ml: 0.75, fontWeight: 700, color: '#7b1fa2' }} title="새 학번">→{newIdOf(sid)}</Box>}
+              </Typography>
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.25 }}>
                 {isProblem && <Typography fontSize={11} color="error" fontWeight={700}>문제</Typography>}
                 {manual.has(sid) && <Typography fontSize={11} color="primary">수동</Typography>}
