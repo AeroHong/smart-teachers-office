@@ -7,7 +7,7 @@ import Typography from '@mui/material/Typography'
 import LockIcon from '@mui/icons-material/Lock'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
 import Button from '@mui/material/Button'
-import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents, consignStudent } from '@shared/lib/sectioning'
+import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents, consignStudent, consignedIds, consignedSchedule, studentLabel } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
 import StudentDialog from './StudentDialog'
 import SeparationDialog from './SeparationDialog'
@@ -148,6 +148,14 @@ export default function StudentStep({ project, validation, selectedSection, onSe
         ))}
       </Box>
 
+      {effective === 'section' && selectedSection && (() => {
+        const cons = consignedIds(project).filter((sid) => consignedSchedule(project, sid).some((x) => x.s === selectedSection.s && x.k === selectedSection.k))
+        return cons.length > 0 && (
+          <Typography variant="body2" sx={{ px: 2, py: 0.5, bgcolor: '#f5f0fb', color: '#5e35b1', borderBottom: '1px solid #e6dcf5' }}>
+            이 분반에 이름만 올린 위탁 학생 {cons.length}명: {cons.map((sid) => studentLabel(project, sid)).join(', ')} (수업 인원에는 넣지 않음, 1단계에서 해제)
+          </Typography>
+        )
+      })()}
       <Box sx={{ flex: 1, overflowY: 'scroll', minHeight: 0 }}>
         {list.map((sid) => {
           const sch = schedules[sid]

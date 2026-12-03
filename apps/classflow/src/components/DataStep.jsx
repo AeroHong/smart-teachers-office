@@ -11,7 +11,7 @@ import Typography from '@mui/material/Typography'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import {
   allStudentIds, demandOf, toggleStudentPick, addStudent, removeStudent, maxPicks, setGroupCount, MAX_GROUPS, searchStudents,
-  consignStudent, consignStudents, unconsignStudent, consignedPicks, recalcSections, recalcPreview, studentLabel,
+  consignStudent, consignStudents, unconsignStudent, consignedPicks, recalcSections, recalcPreview, studentLabel, syncConsigned, consignedSizes,
 } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
 import StudentSearchField from './StudentSearchField'
@@ -20,7 +20,7 @@ import StudentSearchField from './StudentSearchField'
  * 1단계 — 올린 수강신청 데이터를 그대로 보여 주고 고친다.
  * 칸을 누르면 신청/취소. 선택 수가 다른 학생·신청 없는 학생을 걸러 볼 수 있다.
  * 이미 배정한 뒤 고치면 그 학생의 바뀐 과목만 미배정이 된다.
- * 직업위탁교육 대상은 「위탁」으로 지정하면 배정·분반 명렬에서 빠진다(신청 과목은 보관, 해제하면 돌아옴).
+ * 직업위탁교육 대상은 「위탁」으로 지정하면 분반에 이름만 올라가고 수업 인원·균형에서는 빠진다(신청 과목 보관, 해제하면 돌아옴).
  * hubConsigned: StudentHub에서 위탁 상태인 학생 학번 — 아직 지정 안 한 학생이 있으면 지정을 권한다.
  */
 export default function DataStep({ project, onChange, onNext, hubConsigned = [] }) {
@@ -41,6 +41,7 @@ export default function DataStep({ project, onChange, onNext, hubConsigned = [] 
   // StudentHub에서 위탁인데 아직 배정 대상인 학생
   const hubPending = hubConsigned.filter((sid) => project.requests[sid])
   const reshape = useMemo(() => recalcPreview(project), [project])
+  const consDemand = useMemo(() => consignedSizes(project).map((x) => x.reduce((a, b) => a + b, 0)), [project])
 
   // 칸막이별로 대부분 학생이 고른 수 — 그와 다른 학생을 표시
   const blockNorm = useMemo(() => {
@@ -131,12 +132,17 @@ export default function DataStep({ project, onChange, onNext, hubConsigned = [] 
         <Chip label={`전체 ${ids.length}`} onClick={() => setFilter('all')} color={filter === 'all' ? 'primary' : 'default'} variant={filter === 'all' ? 'filled' : 'outlined'} />
         <Chip label={`확인 필요 ${oddIds.length}`} onClick={() => setFilter('odd')}
           color={filter === 'odd' ? (oddIds.length ? 'error' : 'primary') : 'default'} variant={filter === 'odd' ? 'filled' : 'outlined'} />
-        <Tooltip title="직업위탁교육 대상 — 배정·분반 명렬에서 빠집니다. 행 끝의 「위탁」 단추로 지정·해제합니다.">
+        <Tooltip title="직업위탁교육 대상 — 분반 명단에는 이름만 올리고(맨 아래 '위탁'), 수업 인원·균형 계산에서는 뺍니다. 행 끝의 「위탁」 단추로 지정·해제합니다.">
           <Chip label={`위탁 ${consignedSet.size}`} onClick={() => setFilter('consigned')} color={filter === 'consigned' ? 'primary' : 'default'} variant={filter === 'consigned' ? 'filled' : 'outlined'} />
         </Tooltip>
+        {consignedSet.size > 0 && (
+          <Tooltip title="위탁 학생이 이름만 올라간 분반을 처음부터 다시 고릅니다 — 위탁 포함 인원이 고르게, 되도록 서로 다른 그룹으로. 분반 수나 그룹 배치를 바꾸면 맞지 않는 칸은 자동으로 다시 채워집니다.">
+            <Button size="small" variant="text" color="secondary" onClick={() => onChange(syncConsigned(project, { reset: true }))}>위탁 분반 다시 고르기</Button>
+          </Tooltip>
+        )}
         {bulkConsign.length >= 2 && (
           <Button size="small" variant="text" color="secondary"
-            onClick={() => { if (window.confirm(`검색한 ${bulkConsign.length}명을 위탁교육 대상으로 지정할까요?\n${bulkConsign.map((sid) => studentLabel(project, sid)).join(', ')}\n\n배정·분반 명렬에서 빠지고, 신청 과목은 보관됩니다.`)) onChange(consignStudents(project, bulkConsign)) }}>
+            onClick={() => { if (window.confirm(`검색한 ${bulkConsign.length}명을 위탁교육 대상으로 지정할까요?\n${bulkConsign.map((sid) => studentLabel(project, sid)).join(', ')}\n\n분반 명단에는 이름만 올라가고(지금 분반 그대로, 없으면 위탁 포함 인원이 적은 분반), 수업 인원에서는 빠집니다.`)) onChange(consignStudents(project, bulkConsign)) }}>
             검색한 {bulkConsign.length}명 위탁 지정
           </Button>
         )}
@@ -178,7 +184,7 @@ export default function DataStep({ project, onChange, onNext, hubConsigned = [] 
         {cols.map(({ subj, s }, i) => (
           <Box key={s} sx={{ px: 0.5, py: 0.5, textAlign: 'center', borderRight: cols[i + 1]?.subj.block !== subj.block ? '2px solid #c9d3de' : '1px solid #e6ebf0' }}>
             <Typography fontSize={12} fontWeight={700} sx={{ lineHeight: 1.2, wordBreak: 'keep-all' }} color={blockColor(subj.block, blocks).fg}>{subj.name}</Typography>
-            <Typography fontSize={12} fontWeight={800}>{demand[s]}명</Typography>
+            <Typography fontSize={12} fontWeight={800}>{demand[s]}명{consDemand[s] > 0 && <Box component="span" sx={{ ml: 0.25, color: '#5e35b1', fontSize: 11 }} title="위탁교육 대상(이름만 올림)">+{consDemand[s]}</Box>}</Typography>
           </Box>
         ))}
       </Box>
@@ -213,7 +219,7 @@ export default function DataStep({ project, onChange, onNext, hubConsigned = [] 
                 )
               })}
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.25, pr: 0.25 }}>
-                <Tooltip title={cons ? '위탁 해제 — 보관한 신청 과목으로 배정 대상에 돌아옵니다(분반은 미배정)' : '직업위탁교육 대상으로 지정 — 배정·분반 명렬에서 빠집니다'}>
+                <Tooltip title={cons ? '위탁 해제 — 보관한 신청 과목으로 배정 대상에 돌아옵니다(분반은 미배정)' : '직업위탁교육 대상으로 지정 — 분반에는 이름만 올리고 수업 인원에서는 뺍니다'}>
                   <Box component="button" onClick={() => onChange(cons ? unconsignStudent(project, sid) : consignStudent(project, sid))}
                     sx={{ border: '1px solid', borderColor: cons ? '#5e35b1' : '#cfd6de', bgcolor: cons ? '#5e35b1' : '#fff', color: cons ? '#fff' : '#5b6b7c', borderRadius: 0.75, fontSize: 11, fontWeight: 700, px: 0.5, py: 0, cursor: 'pointer', lineHeight: '18px', fontFamily: 'inherit' }}>
                     {cons ? '해제' : '위탁'}
@@ -245,7 +251,7 @@ export default function DataStep({ project, onChange, onNext, hubConsigned = [] 
       <Stack direction="row" sx={{ px: 2, py: 0.75, borderTop: '1px solid #dde3ea', bgcolor: '#fafbfc' }}>
         <Typography variant="caption" color="text.secondary">
           칸을 누르면 신청/취소됩니다. 신청을 모두 지우면 배정에서 빠지고(회색), 다시 누르면 들어옵니다. 이미 배정한 학생은 바뀐 과목만 미배정이 됩니다.
-          「위탁」은 직업위탁교육 대상 — 배정·분반 명렬에서 빠지고 신청 과목은 흐리게 보관됩니다.
+          「위탁」은 직업위탁교육 대상 — 분반 명단에 이름만 올라가고(분반 인원 「포함 n」) 수업 인원·균형 계산에서는 빠집니다.
         </Typography>
       </Stack>
     </Box>

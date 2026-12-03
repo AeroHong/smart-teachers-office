@@ -429,7 +429,16 @@ export function createProject(parsed, {
 export function setStudentPicks(project, sid, picks) {
   const sorted = [...new Set(picks)].sort((a, b) => a - b)
   // 위탁 학생은 배정 대상으로 되돌리지 않고 보관한 신청 과목만 고친다
-  if (isConsigned(project, sid)) return { ...project, excluded: project.excluded.map((x) => (x.id === sid ? { ...x, picks: sorted } : x)) }
+  if (isConsigned(project, sid)) {
+    return syncConsigned({
+      ...project,
+      excluded: project.excluded.map((x) => {
+        if (x.id !== sid) return x
+        const prev = x.picks || []
+        return { ...x, picks: sorted, assign: sorted.map((s) => { const j = prev.indexOf(s); return j >= 0 ? x.assign?.[j] ?? null : null }) }
+      }),
+    })
+  }
   const requests = { ...project.requests }
   const assignment = { ...project.assignment }
   let excluded = (project.excluded || []).filter((x) => x.id !== sid)
@@ -476,10 +485,12 @@ export function removeStudent(project, sid) {
   }
 }
 
-// ── 직업위탁교육 대상 — 분반 명렬에서 빼고 신청 과목은 보관 ─────────────────
-// 제외 명단에 { id, reason: '위탁교육', consigned: true, picks: [과목 번호] }로 둔다.
-// requests에서 빠지므로 배정 실행·분반 명단·StudentHub 가져오기에서 모두 빠지고,
-// 수강신청 원본 양식 내보내기에는 다른 제외 학생처럼 과목 칸이 빈 줄로 남는다. 해제하면 picks로 되돌린다.
+// ── 직업위탁교육 대상 — 분반에 이름만 올리고 실제 수업 인원에서는 뺀다 ─────────
+// 제외 명단에 { id, reason: '위탁교육', consigned: true, picks: [과목 번호], assign: [분반 번호|null] }로 둔다
+// (assign은 picks와 같은 순서). requests에서 빠지므로 배정 실행(솔버)·균형·최대 인원·검사는 위탁을 뺀 인원으로 하고,
+// 분반별 명단(맨 아래 '위탁')·원본 양식 내보내기·StudentHub 가져오기에는 assign 분반으로 들어간다(나이스 수강 등록용).
+// 분반 인원은 두 가지로 보인다: 수업 인원(sectionSizes)과 위탁 포함(+ consignedSizes).
+// assign은 syncConsigned가 채운다 — 위탁 지정 전 분반은 이어받고, 빈 칸은 위탁 포함 인원이 적은 분반(가능하면 다른 그룹)으로.
 
 export const CONSIGN_REASON = '위탁교육'
 
@@ -496,13 +507,71 @@ export function consignedPicks(project, sid) {
   return (project.excluded || []).find((x) => x.id === sid && x.consigned)?.picks || []
 }
 
-/** 위탁 지정 — 배정·고정·수동 표시·분리 규칙에서 빠지고 신청 과목은 보관한다. 없는 학번·이미 위탁이면 그대로 */
+/** 위탁 학생의 분반 — studentSchedule과 같은 모양 [{ s, j, k, slot, label }] */
+export function consignedSchedule(project, sid) {
+  const e = (project.excluded || []).find((x) => x.id === sid && x.consigned)
+  if (!e) return []
+  return (e.picks || []).map((s, j) => {
+    const subj = project.subjects[s]
+    const k0 = e.assign?.[j]
+    const k = subj && Number.isInteger(k0) && k0 >= 0 && k0 < subj.sections ? k0 : null
+    const slot = k === null ? null : subj.slotBySection[k] ?? null
+    return { s, j, k, slot, label: k === null ? null : sectionLabel(project, s, k) }
+  }).filter((x) => project.subjects[x.s])
+}
+
+/** csizes[s][k] = 분반에 이름만 올린 위탁 학생 수 */
+export function consignedSizes(project) {
+  const out = project.subjects.map((x) => Array(x.sections).fill(0))
+  for (const sid of consignedIds(project)) for (const x of consignedSchedule(project, sid)) if (x.k !== null) out[x.s][x.k]++
+  return out
+}
+
+/**
+ * 위탁 학생 분반 채우기. 맞는 분반은 그대로 두고(reset이면 모두 다시), 빈 칸은 위탁 포함 인원이 가장 적은 분반 —
+ * 같은 학생의 다른 과목과 같은 그룹은 되도록 피한다. 바뀐 것이 없으면 같은 객체를 돌려준다.
+ */
+export function syncConsigned(project, { reset = false } = {}) {
+  const ex = project.excluded || []
+  if (!ex.some((x) => x.consigned)) return project
+  const total = sectionSizes(project)
+  const valid = (s, k) => Number.isInteger(k) && project.subjects[s] && k >= 0 && k < project.subjects[s].sections
+  const keep = ex.map((e) => (e.consigned ? (e.picks || []).map((s, j) => (!reset && valid(s, e.assign?.[j]) ? e.assign[j] : null)) : null))
+  ex.forEach((e, i) => { if (keep[i]) keep[i].forEach((k, j) => { if (k !== null) total[e.picks[j]][k]++ }) })
+  let changed = false
+  const next = ex.map((e, i) => {
+    if (!e.consigned) return e
+    const a = keep[i]
+    const used = new Set(a.map((k, j) => (k === null ? null : project.subjects[e.picks[j]]?.slotBySection[k])).filter((t) => t !== null && t !== undefined))
+    e.picks.forEach((s, j) => {
+      if (a[j] !== null || !project.subjects[s]?.sections) return
+      const subj = project.subjects[s]
+      let best = null
+      for (let k = 0; k < subj.sections; k++) {
+        const t = subj.slotBySection[k]
+        const key = [t !== null && t !== undefined && used.has(t) ? 1 : 0, total[s][k], k]
+        if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { k, key }
+      }
+      a[j] = best.k
+      total[s][best.k]++
+      const t = subj.slotBySection[best.k]
+      if (t !== null && t !== undefined) used.add(t)
+    })
+    if (sameVal(a, e.assign)) return e
+    changed = true
+    return { ...e, assign: a }
+  })
+  return changed ? { ...project, excluded: next } : project
+}
+
+/** 위탁 지정 — 배정·고정·수동 표시·분리 규칙에서 빠지고 신청 과목은 보관한다(지금 분반은 이름만 올린 분반으로 이어받음). 없는 학번·이미 위탁이면 그대로 */
 export function consignStudent(project, sid) {
   if (isConsigned(project, sid)) return project
   const picks = project.requests[sid]
   if (!picks && !(project.excluded || []).some((x) => x.id === sid)) return project
+  const assign = (project.assignment[sid] || []).map((k) => (Number.isInteger(k) ? k : null))
   const p = removeStudent(project, sid)
-  return { ...p, excluded: [...p.excluded, { id: sid, reason: CONSIGN_REASON, consigned: true, picks: [...(picks || [])] }] }
+  return syncConsigned({ ...p, excluded: [...p.excluded, { id: sid, reason: CONSIGN_REASON, consigned: true, picks: [...(picks || [])], assign: (picks || []).map((_, j) => assign[j] ?? null) }] })
 }
 
 export function consignStudents(project, sids) {
@@ -830,23 +899,36 @@ export function neisExportRows(project) {
     for (const x of studentSchedule(project, sid)) row[cols[x.s]] = x.label
     rows.push(row)
   }
-  for (const ex of project.excluded || []) rows.push(baseRow(ex.id))
+  // 제외 학생은 과목 칸이 빈 줄, 위탁 학생은 이름만 올린 분반 기호
+  for (const ex of project.excluded || []) {
+    const row = baseRow(ex.id)
+    if (ex.consigned) for (const x of consignedSchedule(project, ex.id)) if (x.label) row[cols[x.s]] = x.label
+    rows.push(row)
+  }
   return { rows, merges: project.headerMerges || [] }
 }
 
-/** 분반별 명단 */
+/** 분반별 명단. students = 수업 학생, consigned = 이름만 올린 위탁 학생(명단 맨 아래) */
 export function rosterGroups(project) {
   const groups = []
   project.subjects.forEach((subj, s) => {
     for (let k = 0; k < subj.sections; k++) {
-      groups.push({ s, k, subject: subj.name, block: subj.block, label: sectionLabel(project, s, k), slot: subj.slotBySection[k], students: [] })
+      groups.push({ s, k, subject: subj.name, block: subj.block, label: sectionLabel(project, s, k), slot: subj.slotBySection[k], students: [], consigned: [] })
     }
   })
   const byKey = new Map(groups.map((g) => [`${g.s}:${g.k}`, g]))
   for (const sid of studentIds(project)) {
     for (const x of studentSchedule(project, sid)) if (x.k !== null) byKey.get(`${x.s}:${x.k}`)?.students.push(sid)
   }
+  for (const sid of consignedIds(project)) {
+    for (const x of consignedSchedule(project, sid)) if (x.k !== null) byKey.get(`${x.s}:${x.k}`)?.consigned.push(sid)
+  }
   return groups
+}
+
+/** 인원 표시 `15` 또는 위탁이 있으면 `15(위탁 포함 16)` */
+export function sizeText(n, c) {
+  return c ? `${n}(위탁 포함 ${n + c})` : String(n)
 }
 
 /** 그룹표 요약: 그룹별 분반 목록 */
@@ -1489,6 +1571,7 @@ export function matchSeparations(rules, sourceNames = {}, target) {
 export function meetingReport(project) {
   const v = validateProject(project)
   const sizes = sectionSizes(project)
+  const csizes = consignedSizes(project)
   const demand = demandOf(project)
   const blocks = [...new Set(project.subjects.map((s) => s.block))]
   const cols = blocks.flatMap((b) => project.subjects.map((subj, s) => ({ subj, s })).filter((x) => x.subj.block === b))
@@ -1496,13 +1579,13 @@ export function meetingReport(project) {
       s, name: subj.name, block: subj.block, demand: demand[s], sections: subj.sections,
       maxSize: subj.maxSize || project.maxSize || null,
       avg: subj.sections ? Math.round((demand[s] / subj.sections) * 10) / 10 : null,
-      spread: spreadOf(sizes[s]), sizes: sizes[s], locked: !!subj.locked,
+      spread: spreadOf(sizes[s]), sizes: sizes[s], csizes: csizes[s], consigned: csizes[s].reduce((a, b) => a + b, 0), locked: !!subj.locked,
       labels: subj.slotBySection.map((_, k) => sectionLabel(project, s, k)),
     }))
   const showFree = hasFree(project)
   const free = freeCounts(project)
   const cellOf = (s, pred) => project.subjects[s].slotBySection
-    .map((x, k) => (pred(x) ? { k, label: sectionLabel(project, s, k), size: sizes[s][k] } : null)).filter(Boolean)
+    .map((x, k) => (pred(x) ? { k, label: sectionLabel(project, s, k), size: sizes[s][k], csize: csizes[s][k] } : null)).filter(Boolean)
   const groups = project.slots.map((letter, t) => {
     const cells = cols.map((c) => cellOf(c.s, (x) => x === t))
     const all = cells.flat().map((x) => x.size)

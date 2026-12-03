@@ -4,6 +4,7 @@
  */
 import {
   neisExportRows, rosterGroups, timetableSummary, sectionSizes, balanceSummary, meetingReport,
+  sizeText,
 } from '@shared/lib/sectioning'
 import { blockColor } from '../components/colors'
 import { pickPersist } from './projectStore'
@@ -46,6 +47,11 @@ export async function exportNeis(project) {
 }
 
 /** 전체 분반별 명단 시트(분반이 열) — 분반별 명단·회의 자료가 같이 쓴다 */
+/** 분반 명단 한 칸 — 수업 학생 다음 맨 아래에 위탁 학생(이름만 올림) */
+function listOf(project, g) {
+  return [...g.students.map((sid) => who(project, sid)), ...(g.consigned || []).map((sid) => `${who(project, sid)} (위탁)`)]
+}
+
 function addRosterSheet(wb, project) {
   const groups = rosterGroups(project)
   const ws = wb.addWorksheet('분반별 명단')
@@ -55,7 +61,7 @@ function addRosterSheet(wb, project) {
     row.getCell(1).value = h
     row.getCell(1).font = { bold: true }
     groups.forEach((g, c) => {
-      const v = [g.subject, g.label, g.slot === null ? '' : project.slots[g.slot], g.students.length][i]
+      const v = [g.subject, g.label, g.slot === null ? '' : project.slots[g.slot], sizeText(g.students.length, g.consigned.length)][i]
       const cell = row.getCell(c + 2)
       cell.value = v
       cell.font = { bold: true }
@@ -64,13 +70,18 @@ function addRosterSheet(wb, project) {
       cell.border = border
     })
   })
-  const maxLen = Math.max(0, ...groups.map((g) => g.students.length))
+  const lists = groups.map((g) => listOf(project, g))
+  const maxLen = Math.max(0, ...lists.map((l) => l.length))
   for (let r = 0; r < maxLen; r++) {
     const row = ws.getRow(head.length + 1 + r)
     row.getCell(1).value = r + 1
     groups.forEach((g, c) => {
-      const sid = g.students[r]
-      if (sid) { row.getCell(c + 2).value = who(project, sid); row.getCell(c + 2).border = border }
+      const v = lists[c][r]
+      if (v) {
+        row.getCell(c + 2).value = v
+        row.getCell(c + 2).border = border
+        if (r >= g.students.length) row.getCell(c + 2).font = { color: { argb: 'FF5E35B1' } }
+      }
     })
   }
   ws.getColumn(1).width = 6
@@ -90,9 +101,10 @@ export async function exportRoster(project) {
     const gs = groups.filter((g) => g.subject === subj.name)
     if (!gs.length) continue
     const sh = wb.addWorksheet(subj.name.replace(/[\\/?*[\]:]/g, '').slice(0, 31))
-    sh.addRow(gs.map((g) => `${g.label} (${g.students.length}명)`)).font = { bold: true }
-    const n = Math.max(...gs.map((g) => g.students.length))
-    for (let r = 0; r < n; r++) sh.addRow(gs.map((g) => (g.students[r] ? who(project, g.students[r]) : null)))
+    sh.addRow(gs.map((g) => `${g.label} (${sizeText(g.students.length, g.consigned.length)}명)`)).font = { bold: true }
+    const ls = gs.map((g) => listOf(project, g))
+    const n = Math.max(...ls.map((l) => l.length))
+    for (let r = 0; r < n; r++) sh.addRow(ls.map((l) => l[r] ?? null))
     gs.forEach((_, c) => { sh.getColumn(c + 1).width = hasNames(project) ? 16 : 14 })
   }
   await saveWorkbook(wb, `${baseName(project)}_분반별명단.xlsx`)
@@ -219,7 +231,7 @@ export async function exportMeeting(project) {
   sh.font = { bold: true }
   sh.eachCell((c) => { c.fill = headFill; c.border = border })
   for (const c of r.cols) {
-    const row = ss.addRow([c.block, c.name, c.demand, c.sections, c.maxSize, c.avg, c.labels.map((l, k) => `${l} ${c.sizes[k]}`).join(' / '), c.sections > 1 ? c.spread : null])
+    const row = ss.addRow([c.block, c.name, c.demand, c.sections, c.maxSize, c.avg, c.labels.map((l, k) => `${l} ${sizeText(c.sizes[k], c.csizes?.[k])}`).join(' / '), c.sections > 1 ? c.spread : null])
     row.eachCell({ includeEmpty: true }, (cell) => { cell.border = border })
   }
   ;[8, 24, 8, 8, 9, 8, 40, 8].forEach((w, i) => { ss.getColumn(i + 1).width = w })

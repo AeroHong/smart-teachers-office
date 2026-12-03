@@ -94,9 +94,9 @@ export default function StudentDialog({ project, sid, problem, onChange, onClose
         {onNext && <Button onClick={onNext}>다음 학생 →</Button>}
         <Box sx={{ flex: 1 }} />
         {onConsign && (
-          <Button color="secondary" title="직업위탁교육 대상 — 배정·분반 명렬에서 빠집니다. 1단계에서 해제할 수 있습니다."
+          <Button color="secondary" title="직업위탁교육 대상 — 지금 분반에 이름만 남기고 수업 인원에서는 뺍니다. 1단계에서 해제할 수 있습니다."
             onClick={() => { if (window.confirm(`${sid}${project.names?.[sid] ? ` ${project.names[sid]}` : ''} 학생을 위탁교육 대상으로 지정할까요?
-배정·분반 명렬에서 빠지고, 신청 과목은 보관됩니다(1단계에서 해제).`)) onConsign() }}>
+지금 분반에 이름만 남고 수업 인원에서는 빠집니다(1단계에서 해제).`)) onConsign() }}>
             위탁 지정
           </Button>
         )}
