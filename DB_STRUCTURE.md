@@ -977,7 +977,7 @@ UI에서는 매칭 실패한 과목이 주황색 외곽선 Chip으로 표시된�
 - `requests` — `{학번: [과목 index…]}`, `assignment` — `{학번: [분반 index|null…]}`(requests와 같은 순서). 학번은 수강신청 당시 학번(보통 진급 전)
 - `names` — `{학번: 이름}`. 원본에 이름 열이 있으면 그 값(2026-11-04), 없는 학생은 StudentHub `students`에서 (학년도 = 입학년도 + 학번 첫 자리 − 1, 학번)으로 찾아 채운다(2026-11-05, 원본이 우선)
 - `lockedStudents[]`, `manualStudents[]`, `excluded[{id, reason, consigned?, picks?}]`(신청 없음 등), `warnings[]`
-  · 직업위탁교육 대상(2026-12-03): `{id, reason: '위탁교육', consigned: true, picks[과목 index], assign[분반 index|null]}` — 분반에 **이름만 올린다**. `requests`에서 빠져 배정 실행(솔버)·균형·최대 인원·검사는 위탁을 뺀 수업 인원으로 하고, 분반별 명단(맨 아래 '위탁')·원본 양식 내보내기·StudentHub 가져오기에는 `assign` 분반으로 들어간다(나이스 수강 등록용). 분반 인원은 수업 인원과 위탁 포함 인원을 함께 보인다. `assign`은 `syncConsigned`가 채운다(지정 전 분반을 이어받고, 빈 칸은 위탁 포함 인원이 적은 분반·다른 그룹 우선). `picks`는 보관한 신청 과목(해제하면 되돌림, 분반은 미배정). StudentHub `students.status == 'consigned'`인 학생은 1단계에서 지정을 권한다
+- `consignedStudents[]`(학번) — 직업위탁교육 대상 표시(2026-12-03). **배정 대상(`requests`·`assignment`) 그대로**라 분반 수 계산·배정 실행(솔버)·균형·최대 인원·검사는 모두 위탁 포함 인원으로 한다(사용자 결정 — 위탁 제외 숫자로 계산하지 않음). 화면·명단·회의 자료는 분반 인원 옆에 위탁 수를 따로(`16(위탁 1)`), 분반 명단에서는 맨 아래 '위탁'. 같은 날 잠깐 쓴 옛 모양(`excluded`에 `{consigned, picks, assign}`)은 `normalizeProject`가 이 모양으로 옮긴다. StudentHub `students.status == 'consigned'`인 학생은 1단계에서 표시를 권한다
 - `maxSize`·`maxMode`, `minSize`·`minMode` — 분반 최대·최소 인원과 지키는 정도(`hard` 꼭 / `soft` 가능하면 / `off` 참고만). 최소는 2분반 이상 과목에만
 - `freeMax` — 그룹당 공강 학생 최대 인원(null = 제한 없음, 꼭 지킴). 그룹 수(`slots`)를 학생당 과목 수보다 많이 연 공강 그룹 작업에서만 쓴다
 - `separations[{id, students[학번], memo}]` — 분리 규칙: 규칙 학생들이 함께 듣는 모든 과목에서 서로 다른 분반(꼭 지킴). 메모는 짧게, 민감한 사유 금지

@@ -14,7 +14,7 @@ import { mergeProject, normalizeProject } from '@shared/lib/sectioning'
 export const PERSIST_KEYS = [
   'title', 'year', 'grade', 'semester', 'termLabel', 'sourceFileName', 'entryYear', 'folder',
   'slots', 'rooms', 'maxSize', 'maxMode', 'minSize', 'minMode', 'freeMax', 'subjects', 'requests', 'assignment',
-  'lockedStudents', 'manualStudents', 'excluded', 'warnings', 'separations', 'names', 'solveLogs',
+  'lockedStudents', 'manualStudents', 'consignedStudents', 'excluded', 'warnings', 'separations', 'names', 'solveLogs',
   'headerRows', 'headerMerges', 'subjectCols', 'infoCols', 'studentInfo', 'lastSolve', 'lastDiagnose',
 ]
 

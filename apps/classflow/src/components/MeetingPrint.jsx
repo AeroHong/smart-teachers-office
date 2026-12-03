@@ -34,13 +34,13 @@ export default function MeetingPrint({ project, onDone }) {
   const sepRight = (i) => (r.cols[i + 1]?.block !== r.cols[i].block ? thick : line)
   const cellBox = (items, c) => items.map((x) => (
     <div key={x.k} style={{ margin: '1px 0', padding: '1px 2px', borderRadius: 3, background: c.bg, border: `1px solid ${c.border}`, textAlign: 'center' }}>
-      <span style={{ color: c.fg, fontWeight: 700 }}>{x.label}</span> <b>{x.size}</b>{x.csize ? <span style={{ color: '#5e35b1' }}>({x.size + x.csize})</span> : null}
+      <span style={{ color: c.fg, fontWeight: 700 }}>{x.label}</span> <b>{x.size}</b>{x.csize ? <span style={{ color: '#5e35b1' }}>(위탁{x.csize})</span> : null}
     </div>
   ))
 
   const statusItems = [
-    `학생 ${st.students}명${st.excluded ? ` (${[st.consigned && `위탁 ${st.consigned}명`, st.excluded - (st.consigned || 0) && `제외 ${st.excluded - (st.consigned || 0)}명`].filter(Boolean).join(' · ')})` : ''}`,
-    st.consigned && '분반 인원 괄호 = 위탁 포함',
+    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 포함)` : ''}${st.excluded ? ` · 제외 ${st.excluded}명` : ''}`,
+    st.consigned && '분반 인원은 위탁 포함(괄호 = 그중 위탁)',
     `과목 ${st.subjects}개 · 분반 ${st.sections}개 · 그룹 ${st.groups}`,
     `분반 최대 ${st.maxSize ?? '-'}명(${MODE[st.maxMode] || '-'})${st.minSize ? ` · 최소 ${st.minSize}명(${MODE[st.minMode] || '-'})` : ''}`,
     r.showFree && `공강 ${st.totalFree}개${st.freeMax !== null ? ` · 그룹당 최대 ${st.freeMax}명` : ''}`,
@@ -139,7 +139,7 @@ export default function MeetingPrint({ project, onDone }) {
                   <td style={{ ...td, textAlign: 'right' }}>{c.demand}</td>
                   <td style={{ ...td, textAlign: 'right' }}>{c.sections}</td>
                   <td style={{ ...td, textAlign: 'right' }}>{c.maxSize ?? '-'}</td>
-                  <td style={td}>{c.labels.map((l, k) => `${l} ${c.sizes[k]}${c.csizes?.[k] ? `(${c.sizes[k] + c.csizes[k]})` : ''}`).join(' / ')}</td>
+                  <td style={td}>{c.labels.map((l, k) => `${l} ${c.sizes[k]}${c.csizes?.[k] ? `(위탁${c.csizes[k]})` : ''}`).join(' / ')}</td>
                   <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: c.spread <= 1 ? '#2e7d32' : c.spread <= 2 ? '#b45309' : '#c62828' }}>{c.sections > 1 ? c.spread : '-'}</td>
                 </tr>
               ))}

@@ -47,7 +47,7 @@ export async function exportNeis(project) {
 }
 
 /** 전체 분반별 명단 시트(분반이 열) — 분반별 명단·회의 자료가 같이 쓴다 */
-/** 분반 명단 한 칸 — 수업 학생 다음 맨 아래에 위탁 학생(이름만 올림) */
+/** 분반 명단 한 칸 — 일반 학생 다음 맨 아래에 위탁 학생 */
 function listOf(project, g) {
   return [...g.students.map((sid) => who(project, sid)), ...(g.consigned || []).map((sid) => `${who(project, sid)} (위탁)`)]
 }
@@ -61,7 +61,7 @@ function addRosterSheet(wb, project) {
     row.getCell(1).value = h
     row.getCell(1).font = { bold: true }
     groups.forEach((g, c) => {
-      const v = [g.subject, g.label, g.slot === null ? '' : project.slots[g.slot], sizeText(g.students.length, g.consigned.length)][i]
+      const v = [g.subject, g.label, g.slot === null ? '' : project.slots[g.slot], sizeText(g.students.length + g.consigned.length, g.consigned.length)][i]
       const cell = row.getCell(c + 2)
       cell.value = v
       cell.font = { bold: true }
@@ -101,7 +101,7 @@ export async function exportRoster(project) {
     const gs = groups.filter((g) => g.subject === subj.name)
     if (!gs.length) continue
     const sh = wb.addWorksheet(subj.name.replace(/[\\/?*[\]:]/g, '').slice(0, 31))
-    sh.addRow(gs.map((g) => `${g.label} (${sizeText(g.students.length, g.consigned.length)}명)`)).font = { bold: true }
+    sh.addRow(gs.map((g) => `${g.label} (${sizeText(g.students.length + g.consigned.length, g.consigned.length)}명)`)).font = { bold: true }
     const ls = gs.map((g) => listOf(project, g))
     const n = Math.max(...ls.map((l) => l.length))
     for (let r = 0; r < n; r++) sh.addRow(ls.map((l) => l[r] ?? null))
@@ -170,7 +170,7 @@ export async function exportMeeting(project) {
   ws.addRow([`${r.title}`]).font = { bold: true, size: 14 }
   ws.addRow([`${r.term} · ${r.date} 기준`]).font = { color: { argb: 'FF5B6B7C' } }
   ws.addRow([[
-    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 별도)` : ''}`, `분반 ${st.sections}개 · 그룹 ${st.groups}`,
+    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 포함)` : ''}`, `분반 ${st.sections}개 · 그룹 ${st.groups}`,
     `분반 최대 ${st.maxSize ?? '-'}명(${MODE[st.maxMode] || '-'})${st.minSize ? ` · 최소 ${st.minSize}명` : ''}`,
     r.showFree && `공강 ${st.totalFree}개${st.freeMax !== null ? ` · 그룹당 최대 ${st.freeMax}명` : ''}`,
     `미배정 ${st.unassigned}명`, st.conflicts && `충돌 ${st.conflicts}명`, `분반 편차 최대 ${st.worstSpread}명`,

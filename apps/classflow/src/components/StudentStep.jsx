@@ -7,7 +7,7 @@ import Typography from '@mui/material/Typography'
 import LockIcon from '@mui/icons-material/Lock'
 import CallSplitIcon from '@mui/icons-material/CallSplit'
 import Button from '@mui/material/Button'
-import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents, consignStudent, consignedIds, consignedSchedule, studentLabel } from '@shared/lib/sectioning'
+import { studentIds, studentSchedule, sectionLabel, unassignedBySubject, searchStudents, consignStudent, unconsignStudent, consignedIds } from '@shared/lib/sectioning'
 import { blockColor } from './colors'
 import StudentDialog from './StudentDialog'
 import SeparationDialog from './SeparationDialog'
@@ -57,6 +57,7 @@ export default function StudentStep({ project, validation, selectedSection, onSe
   const manual = new Set(project.manualStudents || [])
   const locked = new Set(project.lockedStudents || [])
   const inRule = new Set((project.separations || []).flatMap((r) => r.students))
+  const consigned = new Set(consignedIds(project))
   const sepBad = new Set(validation.separationViolations.flatMap((v) => v.students))
 
   const unassignedOf = useMemo(() => Object.fromEntries(unassignedBySubject(project).map((u) => [u.s, u])), [project])
@@ -69,6 +70,7 @@ export default function StudentStep({ project, validation, selectedSection, onSe
     if (filter === 'problem') return problem.has(sid)
     if (filter === 'manual') return manual.has(sid)
     if (filter === 'locked') return locked.has(sid)
+    if (filter === 'consigned') return consigned.has(sid)
     if (filter === 'separation') return sepBad.has(sid)
     if (filter === 'unassignedSubject' && unSubject !== null) return unassignedOf[unSubject]?.students.includes(sid)
     if (filter === 'section' && selectedSection) return schedules[sid].some((x) => x.s === selectedSection.s && x.k === selectedSection.k)
@@ -103,6 +105,7 @@ export default function StudentStep({ project, validation, selectedSection, onSe
           ['problem', `문제 ${problem.size}`],
           ['manual', `수동 변경 ${manual.size}`],
           ['locked', `고정 ${locked.size}`],
+          ...(consigned.size ? [['consigned', `위탁 ${consigned.size}`]] : []),
           ...(sepBad.size ? [['separation', `분리 위반 ${sepBad.size}`]] : []),
         ].map(([v, label]) => (
           <Chip key={v} label={label} onClick={() => setFilter(v)}
@@ -148,14 +151,6 @@ export default function StudentStep({ project, validation, selectedSection, onSe
         ))}
       </Box>
 
-      {effective === 'section' && selectedSection && (() => {
-        const cons = consignedIds(project).filter((sid) => consignedSchedule(project, sid).some((x) => x.s === selectedSection.s && x.k === selectedSection.k))
-        return cons.length > 0 && (
-          <Typography variant="body2" sx={{ px: 2, py: 0.5, bgcolor: '#f5f0fb', color: '#5e35b1', borderBottom: '1px solid #e6dcf5' }}>
-            이 분반에 이름만 올린 위탁 학생 {cons.length}명: {cons.map((sid) => studentLabel(project, sid)).join(', ')} (수업 인원에는 넣지 않음, 1단계에서 해제)
-          </Typography>
-        )
-      })()}
       <Box sx={{ flex: 1, overflowY: 'scroll', minHeight: 0 }}>
         {list.map((sid) => {
           const sch = schedules[sid]
@@ -172,6 +167,7 @@ export default function StudentStep({ project, validation, selectedSection, onSe
                 {isProblem && <Typography fontSize={11} color="error" fontWeight={700}>문제</Typography>}
                 {manual.has(sid) && <Typography fontSize={11} color="primary">수동</Typography>}
                 {locked.has(sid) && <LockIcon sx={{ fontSize: 13 }} color="warning" />}
+                {consigned.has(sid) && <Typography fontSize={11} fontWeight={800} sx={{ color: '#5e35b1' }} title="직업위탁교육 대상">위탁</Typography>}
                 {inRule.has(sid) && <CallSplitIcon sx={{ fontSize: 14 }} color={sepBad.has(sid) ? 'error' : 'action'} titleAccess="분리 규칙 학생" />}
               </Box>
               {cols.map(({ subj, s }, i) => {
@@ -201,7 +197,8 @@ export default function StudentStep({ project, validation, selectedSection, onSe
           onPrev={idx > 0 ? () => setOpenSid(list[idx - 1]) : null}
           onNext={idx >= 0 && idx < list.length - 1 ? () => setOpenSid(list[idx + 1]) : null}
           onAddSeparation={() => setSepOpen({ initial: [openSid] })}
-          onConsign={() => { onChange(consignStudent(project, openSid)); setOpenSid(null) }} />
+          consigned={consigned.has(openSid)}
+          onConsign={() => onChange(consigned.has(openSid) ? unconsignStudent(project, openSid) : consignStudent(project, openSid))} />
       )}
       {sepOpen && (
         <SeparationDialog project={project} onChange={onChange} initialStudents={sepOpen.initial} onClose={() => setSepOpen(null)} />

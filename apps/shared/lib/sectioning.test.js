@@ -15,8 +15,8 @@ import {
   setGroupCount, freeCounts, hasFree, totalFree, maxPicks, matchSeparations, meetingReport,
   explainUnassigned, diagnoseKey, solverSeparations, diagnoseBaseline,
   parseStudentQuery, matchStudentQuery, searchStudents,
-  consignStudent, consignStudents, unconsignStudent, isConsigned, consignedIds, consignedPicks, recalcPreview, CONSIGN_REASON,
-  consignedSchedule, consignedSizes, syncConsigned, sizeText,
+  consignStudent, consignStudents, unconsignStudent, isConsigned, consignedIds, recalcPreview, CONSIGN_REASON,
+  consignedSizes, sizeText,
 } from './sectioning.js'
 
 // 실제 나이스 수강신청 일괄등록 파일과 같은 모양(1행 학년·학기, 2행 칸막이 병합, 3행 과목명)
@@ -636,86 +636,57 @@ test('여러 학생 검색 — 쉼표·줄바꿈·탭으로 나누고, 못 찾�
   assert.deepEqual(searchStudents(p, ids, ' ').ids, ids)
 })
 
-test('위탁 지정 — 배정·명단·솔버에서 빠지고 신청 과목은 보관, 해제하면 되돌린다', () => {
+test('위탁 지정 — 배정·계산은 그대로(위탁 포함), 표시·명단만 따로', () => {
   let p = solvedProject()
-  p = { ...p, lockedStudents: ['10101'], manualStudents: ['10101'], separations: [{ id: 'r', students: ['10101', '10103'] }] }
+  p = { ...p, lockedStudents: ['10101'], separations: [{ id: 'r', students: ['10101', '10103'] }] }
   const q = consignStudent(p, '10101')
   assert.equal(isConsigned(q, '10101'), true)
-  assert.equal(q.requests['10101'], undefined)
-  assert.equal(q.assignment['10101'], undefined)
-  assert.deepEqual(consignedPicks(q, '10101'), [0, 1, 3])
-  // 지금 분반(기하 A, 세계사 B, 일본어 C)을 이름만 올린 분반으로 이어받는다
-  assert.deepEqual(q.excluded.find((x) => x.id === '10101'), { id: '10101', reason: CONSIGN_REASON, consigned: true, picks: [0, 1, 3], assign: [0, 0, 0] })
-  assert.deepEqual(consignedSchedule(q, '10101').map((x) => x.label), ['A', 'B', 'C'])
-  assert.deepEqual(q.lockedStudents, [])
-  assert.deepEqual(q.separations, [])                       // 2명 미만이 된 규칙은 사라진다
-  assert.deepEqual(toSolverInput(q).students.map((x) => x.id).sort(), ['10102', '10103'])
-  assert.ok(!rosterGroups(q).some((g) => g.students.includes('10101')))
-  assert.deepEqual(rosterGroups(q).filter((g) => g.consigned.includes('10101')).map((g) => `${g.subject}${g.label}`), ['기하A', '세계사B', '일본어C'])
-  // 수업 인원과 위탁 포함 인원
-  assert.equal(sectionSizes(q)[0][0], 1)
+  assert.deepEqual(q.consignedStudents, ['10101'])
+  // 배정 대상·분반·고정·분리 규칙은 그대로
+  assert.deepEqual(q.requests['10101'], p.requests['10101'])
+  assert.deepEqual(q.assignment['10101'], p.assignment['10101'])
+  assert.deepEqual(q.lockedStudents, ['10101'])
+  assert.equal(q.separations.length, 1)
+  // 계산은 위탁 포함 — 솔버 입력·분반 인원·분반 수 계산이 바뀌지 않는다
+  assert.deepEqual(toSolverInput(q).students.map((x) => x.id).sort(), ['10101', '10102', '10103'])
+  assert.deepEqual(sectionSizes(q), sectionSizes(p))
+  assert.deepEqual(recalcPreview(q), recalcPreview(p))
   assert.equal(consignedSizes(q)[0][0], 1)
-  // 원본 양식 내보내기: 위탁 학생도 분반 기호가 들어간다(나이스 수강 등록용)
-  const row = neisExportRows(q).rows.find((r) => r[0] === 10101)
-  assert.deepEqual(row.slice(1), ['A', 'B', null, 'C'])
-  // 위탁 중에 신청 과목을 고치면 보관본만 바뀐다
-  const q2 = setStudentPicks(q, '10101', [0, 3])
-  assert.equal(isConsigned(q2, '10101'), true)
-  assert.deepEqual(consignedPicks(q2, '10101'), [0, 3])
-  assert.deepEqual(consignedPicks(toggleStudentPick(q, '10101', 1), '10101'), [0, 3])
-  // 해제
-  const r = unconsignStudent(q, '10101')
-  assert.equal(isConsigned(r, '10101'), false)
-  assert.deepEqual(r.requests['10101'], [0, 1, 3])
-  assert.deepEqual(r.assignment['10101'], [null, null, null])
-  assert.ok(!r.excluded.some((x) => x.id === '10101'))
-  // 신청 과목 없는 제외 학생도 위탁으로 바꾸고, 해제하면 다시 '신청 과목 없음'
-  const e = consignStudent(q, '10104')
-  assert.deepEqual(consignedIds(e), ['10101', '10104'])
-  assert.equal(unconsignStudent(e, '10104').excluded.find((x) => x.id === '10104').reason, '신청 과목 없음')
-  // 없는 학번·중복 지정은 그대로
-  assert.equal(consignStudent(q, '99999'), q)
+  // 명단: 위탁 학생은 consigned 쪽(맨 아래)
+  const g = rosterGroups(q).find((x) => x.subject === '기하')
+  assert.deepEqual(g.consigned, ['10101'])
+  assert.ok(!g.students.includes('10101'))
+  // 원본 양식: 분반 기호 그대로
+  assert.deepEqual(neisExportRows(q).rows.find((r) => r[0] === 10101).slice(1), ['A', 'B', null, 'C'])
+  // 해제·중복·신청 없는 학생
+  assert.deepEqual(unconsignStudent(q, '10101').consignedStudents, [])
   assert.equal(consignStudent(q, '10101'), q)
-  assert.deepEqual(consignedIds(consignStudents(p, ['10101', '10102'])), ['10101', '10102'])
+  assert.equal(consignStudent(q, '10104'), q)          // 신청 과목 없음(제외) 학생
+  assert.deepEqual(consignedIds(consignStudents(p, ['10102', '10101'])), ['10101', '10102'])
+  // 지우거나 신청을 모두 빼면 표시도 떨어진다
+  assert.deepEqual(removeStudent(q, '10101').consignedStudents, [])
+  assert.deepEqual(setStudentPicks(q, '10101', []).consignedStudents, [])
+  assert.equal(sizeText(16, 0), '16')
+  assert.equal(sizeText(16, 1), '16(위탁 1)')
+  const m = meetingReport(q)
+  assert.equal(m.status.consigned, 1)
+  assert.equal(m.cols.find((c) => c.name === '기하').consigned, 1)
 })
 
-test('위탁 지정 — 공동 작업 합치기에서 보관한 과목이 유지된다', () => {
+test('위탁 지정 — 공동 작업 합치기, 옛 모양(excluded 위탁 항목) 옮기기', () => {
   const base = solvedProject()
   const mine = consignStudent(base, '10101')
-  const latest = { ...base, title: '다른 사람이 제목만 고침' }
+  const latest = consignStudent({ ...base, title: '다른 사람' }, '10103')
   const m = mergeProject(base, mine, latest).project
-  assert.equal(isConsigned(m, '10101'), true)
-  assert.deepEqual(consignedPicks(m, '10101'), [0, 1, 3])
-  assert.equal(m.requests['10101'], undefined)
-})
-
-test('분반 수 다시 계산 미리보기 — 신청 인원이 줄면 줄일 수 있는 과목', () => {
-  const p = createProject(parseEnrollmentRows(ROWS, MERGES), { maxSize: 1 })
-  assert.deepEqual(recalcPreview(p), [])
-  const q = consignStudent(p, '10101')                  // 기하 2명 → 1명
-  assert.deepEqual(recalcPreview(q).find((x) => x.name === '기하'), { s: 0, name: '기하', from: 2, to: 1 })
-})
-
-test('위탁 학생 분반 채우기 — 위탁 포함 인원이 적은 분반, 다른 그룹 우선, 맞는 칸은 그대로', () => {
-  const p = solvedProject()                     // 일본어 2분반: C(10101·10102·10103 중 배정) / A
-  // 신청만 있고 분반이 없는 위탁 학생
-  const q0 = { ...p, excluded: [...p.excluded, { id: '10109', reason: CONSIGN_REASON, consigned: true, picks: [0, 3] }] }
-  const q = syncConsigned(q0)
-  const a = q.excluded.find((x) => x.id === '10109').assign
-  assert.equal(a[0], 0)                         // 기하는 1분반(A)
-  assert.equal(a[1], 0)                         // 일본어: A(기하와 같은 그룹)를 피해 C
-  assert.equal(syncConsigned(q), q)             // 바뀐 것이 없으면 같은 객체
-  // 분반이 줄어 맞지 않는 칸만 다시
-  const r = syncConsigned(resizeSections(q, 3, 1))
-  assert.deepEqual(r.excluded.find((x) => x.id === '10109').assign, [0, 0])
-  // 다시 고르기(reset)
-  assert.ok(syncConsigned(q, { reset: true }).excluded.find((x) => x.id === '10109').assign.every((k) => k !== null))
-  // 위탁 중 과목을 바꾸면 남은 과목 분반은 그대로, 새 과목만 채운다
-  const t = setStudentPicks(q, '10109', [0, 1])
-  assert.deepEqual(t.excluded.find((x) => x.id === '10109').assign, [0, 0])
-  assert.equal(sizeText(15, 0), '15')
-  assert.equal(sizeText(15, 1), '15(위탁 포함 16)')
-  // 회의 자료에 위탁 인원
-  const m = meetingReport(q)
-  assert.equal(m.cols.find((c) => c.name === '기하').consigned, 1)
+  assert.deepEqual(m.consignedStudents.sort(), ['10101', '10103'])
+  // 옛 모양: 배정 대상에서 빠져 excluded에 picks·assign으로 있던 학생
+  const old = removeStudent(base, '10101')
+  const legacy = { ...old, excluded: [...old.excluded, { id: '10101', reason: CONSIGN_REASON, consigned: true, picks: [0, 1, 3], assign: [0, 0, 1] }, { id: '10110', reason: CONSIGN_REASON, consigned: true, picks: [] }] }
+  const n = normalizeProject(legacy)
+  assert.deepEqual(n.requests['10101'], [0, 1, 3])
+  assert.deepEqual(n.assignment['10101'], [0, 0, 1])
+  assert.deepEqual(n.consignedStudents, ['10101'])
+  assert.ok(!n.excluded.some((x) => x.consigned))
+  assert.deepEqual(n.excluded.find((x) => x.id === '10110'), { id: '10110', reason: '신청 과목 없음' })
+  assert.deepEqual(normalizeProject(n), n)
 })

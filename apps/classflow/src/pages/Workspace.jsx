@@ -21,7 +21,7 @@ import {
   demandOf, sectionSizes, validateProject, toSolverInput, applySolverResult, resizeSections, updateSubject, spreadOf,
   normalizeProject, recalcSections, placementCheck, quickAssign, balanceScore, compareScore, resetAssignment, unassignedBySubject,
   makeSolveLog, pushSolveLog, setStudentPicks, SOLVE_LOG_LINES, hasFree, fillNames, studentLabel,
-  diagnoseKey, solverSeparations, diagnoseBaseline, syncConsigned,
+  diagnoseKey, solverSeparations, diagnoseBaseline, consignedIds,
 } from '@shared/lib/sectioning'
 import { watchProject, saveProject, saveProjectInfo, saveVersion } from '../lib/projectStore'
 import { callSolver } from '../lib/solverApi'
@@ -116,8 +116,7 @@ export default function Workspace() {
     let first = true
     return watchProject(schoolId, projectId, (snap) => {
       if (!snap) { setLoadError('작업을 찾을 수 없습니다. 다른 선생님이 지웠을 수 있습니다.'); return }
-      // 위탁 학생 분반은 매번 같은 결과로 채워지므로 열 때 덧입혀도 '수정함'이 되지 않는다
-      const np = syncConsigned(fillNames(normalizeProject(snap.data), hubNamesRef.current))
+      const np = fillNames(normalizeProject(snap.data), hubNamesRef.current)
       setLive({ project: np, revision: snap.revision, updatedByName: snap.updatedByName, updatedAt: snap.updatedAt })
       if (first) {
         first = false
@@ -160,9 +159,7 @@ export default function Workspace() {
 
   useEffect(() => { if (project?.title) document.title = `${project.title} · 분반 배정` }, [project?.title])
 
-  const commit = useCallback((raw) => {
-    // 분반 수·그룹·배정이 바뀌면 위탁 학생(이름만 올린 분반)도 맞춘다
-    const next = syncConsigned(raw)
+  const commit = useCallback((next) => {
     const prev = projectRef.current
     if (prev) setHistory((h) => [...h.slice(-29), prev])
     projectRef.current = next
@@ -206,7 +203,7 @@ export default function Workspace() {
       const r = await saveProject(schoolId, projectId, {
         base: b.project, mine: project, baseRevision: b.revision, user, labelOf, force: forceRef.current,
       })
-      const saved = syncConsigned(normalizeProject(r.project))
+      const saved = normalizeProject(r.project)
       // 저장하는 동안 더 고쳤으면 그 수정은 남긴다(다시 저장 필요)
       const changedMeanwhile = projectRef.current !== project
       if (!changedMeanwhile) { projectRef.current = saved; setProject(saved) }
@@ -567,9 +564,9 @@ export default function Workspace() {
   // 수정 중에 다른 사람이 저장함 — 저장하면 합쳐진다
   const behind = dirty && live && base && live.revision !== base.revision
 
-  const consignedCount = (project.excluded || []).filter((x) => x.consigned).length
+  const consignedCount = consignedIds(project).length
   const stepBadge = [
-    project.excluded?.length ? { badge: consignedCount ? `위탁 ${consignedCount} · 제외 ${project.excluded.length - consignedCount}` : `제외 ${project.excluded.length}`, badgeColor: 'default' } : {},
+    project.excluded?.length || consignedCount ? { badge: [consignedCount && `위탁 ${consignedCount}`, project.excluded?.length && `제외 ${project.excluded.length}`].filter(Boolean).join(' · '), badgeColor: 'default' } : {},
     validation.separationViolations.length || validation.sizeIssues.length ? { badge: validation.separationViolations.length + validation.sizeIssues.length, badgeColor: 'warning' } : {},
     validation.unassigned.length + validation.conflicts.length ? { badge: validation.unassigned.length + validation.conflicts.length, badgeColor: 'error' } : {},
     {},

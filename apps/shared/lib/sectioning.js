@@ -15,7 +15,8 @@
  *   requests:   { [studentId]: [subjectIdx, ...] },         // 오름차순
  *   assignment: { [studentId]: [sectionIdx|null, ...] },    // requests와 같은 순서
  *   lockedStudents: [studentId], manualStudents: [studentId],
- *   excluded: [{ id, reason, consigned?, picks? }],   // consigned = 직업위탁교육 대상(picks = 보관한 신청 과목)
+ *   excluded: [{ id, reason }],
+ *   consignedStudents: [studentId],   // 직업위탁교육 대상 — 배정 대상 그대로(계산은 위탁 포함), 표시만 다르다
  *   entryYear, folder, names: { [studentId]: 이름 }, studentInfo: { [studentId]: [원본 정보 열 값] }, infoCols: [col],
  *   solveLogs: [{ id, title, at, byName, summary, ok, settings, result, lines }],   // 배정 기록(최근 5회)
  *   headerRows: [{ cells: [...] }], headerMerges: [{ s:{r,c}, e:{r,c} }], subjectCols: [col, ...],
@@ -302,7 +303,7 @@ export function roomsOf(project) {
 
 /** 불러온 문서를 지금 모양으로 맞춘다(목표 인원 → 최대 인원, 교실 수 숫자 → 그룹별 배열) */
 export function normalizeProject(p) {
-  return {
+  return migrateConsigned({
     ...p,
     maxSize: p.maxSize ?? p.defaultTarget ?? DEFAULT_MAX_SIZE,
     maxMode: p.maxMode || 'hard',
@@ -318,12 +319,13 @@ export function normalizeProject(p) {
     names: p.names || {},
     solveLogs: p.solveLogs || [],
     lastDiagnose: p.lastDiagnose || null,
+    consignedStudents: p.consignedStudents || [],
     subjects: p.subjects.map((s) => ({
       ...s,
       maxSize: s.maxSize ?? s.target ?? null,
       sectionsManual: !!s.sectionsManual,
     })),
-  }
+  })
 }
 
 /** 분반 수를 최대 인원으로 다시 계산. 직접 고친 과목은 force일 때만, 고정 과목은 건드리지 않는다 */
@@ -428,17 +430,6 @@ export function createProject(parsed, {
 
 export function setStudentPicks(project, sid, picks) {
   const sorted = [...new Set(picks)].sort((a, b) => a - b)
-  // 위탁 학생은 배정 대상으로 되돌리지 않고 보관한 신청 과목만 고친다
-  if (isConsigned(project, sid)) {
-    return syncConsigned({
-      ...project,
-      excluded: project.excluded.map((x) => {
-        if (x.id !== sid) return x
-        const prev = x.picks || []
-        return { ...x, picks: sorted, assign: sorted.map((s) => { const j = prev.indexOf(s); return j >= 0 ? x.assign?.[j] ?? null : null }) }
-      }),
-    })
-  }
   const requests = { ...project.requests }
   const assignment = { ...project.assignment }
   let excluded = (project.excluded || []).filter((x) => x.id !== sid)
@@ -446,6 +437,8 @@ export function setStudentPicks(project, sid, picks) {
     delete requests[sid]
     delete assignment[sid]
     excluded = [...excluded, { id: sid, reason: '신청 과목 없음' }]
+    // 신청이 없으면 배정 대상이 아니므로 위탁 표시도 뗀다
+    if ((project.consignedStudents || []).includes(sid)) project = { ...project, consignedStudents: project.consignedStudents.filter((x) => x !== sid) }
   } else {
     const prevSubs = project.requests[sid] || []
     const prevA = project.assignment[sid] || []
@@ -459,7 +452,7 @@ export function setStudentPicks(project, sid, picks) {
 }
 
 export function toggleStudentPick(project, sid, s) {
-  const cur = isConsigned(project, sid) ? consignedPicks(project, sid) : project.requests[sid] || []
+  const cur = project.requests[sid] || []
   return setStudentPicks(project, sid, cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s])
 }
 
@@ -479,111 +472,74 @@ export function removeStudent(project, sid) {
     excluded: (project.excluded || []).filter((x) => x.id !== sid),
     lockedStudents: (project.lockedStudents || []).filter((x) => x !== sid),
     manualStudents: (project.manualStudents || []).filter((x) => x !== sid),
+    consignedStudents: (project.consignedStudents || []).filter((x) => x !== sid),
     separations: (project.separations || [])
       .map((r) => ({ ...r, students: r.students.filter((x) => x !== sid) }))
       .filter((r) => r.students.length >= 2),
   }
 }
 
-// ── 직업위탁교육 대상 — 분반에 이름만 올리고 실제 수업 인원에서는 뺀다 ─────────
-// 제외 명단에 { id, reason: '위탁교육', consigned: true, picks: [과목 번호], assign: [분반 번호|null] }로 둔다
-// (assign은 picks와 같은 순서). requests에서 빠지므로 배정 실행(솔버)·균형·최대 인원·검사는 위탁을 뺀 인원으로 하고,
-// 분반별 명단(맨 아래 '위탁')·원본 양식 내보내기·StudentHub 가져오기에는 assign 분반으로 들어간다(나이스 수강 등록용).
-// 분반 인원은 두 가지로 보인다: 수업 인원(sectionSizes)과 위탁 포함(+ consignedSizes).
-// assign은 syncConsigned가 채운다 — 위탁 지정 전 분반은 이어받고, 빈 칸은 위탁 포함 인원이 적은 분반(가능하면 다른 그룹)으로.
+// ── 직업위탁교육 대상 — 배정·계산은 일반 학생과 같고, 표시만 따로 ─────────────
+// consignedStudents: [학번]. 위탁 학생도 requests·assignment에 그대로 있어 분반 수 계산·배정 실행(솔버)·균형·
+// 최대 인원·검사가 모두 위탁 포함 인원으로 돈다(2026-12-03 사용자 결정 — 위탁 제외 숫자로 계산하지 않는다).
+// 화면·명단·회의 자료는 분반 인원 옆에 위탁 인원을 따로 보이고, 분반 명단에서는 맨 아래 '위탁'으로 둔다.
+// 옛 모양(excluded에 {consigned, picks, assign})은 normalizeProject가 이 모양으로 옮긴다.
 
 export const CONSIGN_REASON = '위탁교육'
 
 export function isConsigned(project, sid) {
-  return (project.excluded || []).some((x) => x.id === sid && x.consigned)
+  return (project.consignedStudents || []).includes(sid) && !!project.requests?.[sid]
 }
 
+/** 위탁 학생 학번(배정 대상인 학생만) */
 export function consignedIds(project) {
-  return (project.excluded || []).filter((x) => x.consigned).map((x) => x.id).sort()
+  return (project.consignedStudents || []).filter((sid) => project.requests?.[sid]).sort()
 }
 
-/** 위탁 학생이 신청했던 과목(보관본) */
-export function consignedPicks(project, sid) {
-  return (project.excluded || []).find((x) => x.id === sid && x.consigned)?.picks || []
-}
-
-/** 위탁 학생의 분반 — studentSchedule과 같은 모양 [{ s, j, k, slot, label }] */
-export function consignedSchedule(project, sid) {
-  const e = (project.excluded || []).find((x) => x.id === sid && x.consigned)
-  if (!e) return []
-  return (e.picks || []).map((s, j) => {
-    const subj = project.subjects[s]
-    const k0 = e.assign?.[j]
-    const k = subj && Number.isInteger(k0) && k0 >= 0 && k0 < subj.sections ? k0 : null
-    const slot = k === null ? null : subj.slotBySection[k] ?? null
-    return { s, j, k, slot, label: k === null ? null : sectionLabel(project, s, k) }
-  }).filter((x) => project.subjects[x.s])
-}
-
-/** csizes[s][k] = 분반에 이름만 올린 위탁 학생 수 */
+/** csizes[s][k] = 분반 안의 위탁 학생 수(분반 인원 sectionSizes에 이미 들어 있다) */
 export function consignedSizes(project) {
   const out = project.subjects.map((x) => Array(x.sections).fill(0))
-  for (const sid of consignedIds(project)) for (const x of consignedSchedule(project, sid)) if (x.k !== null) out[x.s][x.k]++
+  for (const sid of consignedIds(project)) {
+    for (const x of studentSchedule(project, sid)) if (x.k !== null && out[x.s][x.k] !== undefined) out[x.s][x.k]++
+  }
   return out
 }
 
-/**
- * 위탁 학생 분반 채우기. 맞는 분반은 그대로 두고(reset이면 모두 다시), 빈 칸은 위탁 포함 인원이 가장 적은 분반 —
- * 같은 학생의 다른 과목과 같은 그룹은 되도록 피한다. 바뀐 것이 없으면 같은 객체를 돌려준다.
- */
-export function syncConsigned(project, { reset = false } = {}) {
-  const ex = project.excluded || []
-  if (!ex.some((x) => x.consigned)) return project
-  const total = sectionSizes(project)
-  const valid = (s, k) => Number.isInteger(k) && project.subjects[s] && k >= 0 && k < project.subjects[s].sections
-  const keep = ex.map((e) => (e.consigned ? (e.picks || []).map((s, j) => (!reset && valid(s, e.assign?.[j]) ? e.assign[j] : null)) : null))
-  ex.forEach((e, i) => { if (keep[i]) keep[i].forEach((k, j) => { if (k !== null) total[e.picks[j]][k]++ }) })
-  let changed = false
-  const next = ex.map((e, i) => {
-    if (!e.consigned) return e
-    const a = keep[i]
-    const used = new Set(a.map((k, j) => (k === null ? null : project.subjects[e.picks[j]]?.slotBySection[k])).filter((t) => t !== null && t !== undefined))
-    e.picks.forEach((s, j) => {
-      if (a[j] !== null || !project.subjects[s]?.sections) return
-      const subj = project.subjects[s]
-      let best = null
-      for (let k = 0; k < subj.sections; k++) {
-        const t = subj.slotBySection[k]
-        const key = [t !== null && t !== undefined && used.has(t) ? 1 : 0, total[s][k], k]
-        if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { k, key }
-      }
-      a[j] = best.k
-      total[s][best.k]++
-      const t = subj.slotBySection[best.k]
-      if (t !== null && t !== undefined) used.add(t)
-    })
-    if (sameVal(a, e.assign)) return e
-    changed = true
-    return { ...e, assign: a }
-  })
-  return changed ? { ...project, excluded: next } : project
-}
-
-/** 위탁 지정 — 배정·고정·수동 표시·분리 규칙에서 빠지고 신청 과목은 보관한다(지금 분반은 이름만 올린 분반으로 이어받음). 없는 학번·이미 위탁이면 그대로 */
+/** 위탁 지정 — 배정·분반은 그대로 두고 표시만 붙인다. 신청 과목이 없는 학생·이미 위탁이면 그대로 */
 export function consignStudent(project, sid) {
-  if (isConsigned(project, sid)) return project
-  const picks = project.requests[sid]
-  if (!picks && !(project.excluded || []).some((x) => x.id === sid)) return project
-  const assign = (project.assignment[sid] || []).map((k) => (Number.isInteger(k) ? k : null))
-  const p = removeStudent(project, sid)
-  return syncConsigned({ ...p, excluded: [...p.excluded, { id: sid, reason: CONSIGN_REASON, consigned: true, picks: [...(picks || [])], assign: (picks || []).map((_, j) => assign[j] ?? null) }] })
+  if (!project.requests[sid] || isConsigned(project, sid)) return project
+  return { ...project, consignedStudents: [...(project.consignedStudents || []).filter((x) => x !== sid), sid].sort() }
 }
 
 export function consignStudents(project, sids) {
   return sids.reduce((p, sid) => consignStudent(p, sid), project)
 }
 
-/** 위탁 해제 — 보관한 신청 과목으로 되돌린다(분반은 미배정). 과목이 없으면 '신청 과목 없음' 제외로 */
 export function unconsignStudent(project, sid) {
-  if (!isConsigned(project, sid)) return project
-  const picks = consignedPicks(project, sid).filter((s) => s >= 0 && s < project.subjects.length)
-  const p = { ...project, excluded: project.excluded.filter((x) => x.id !== sid) }
-  return setStudentPicks(p, sid, picks)
+  if (!(project.consignedStudents || []).includes(sid)) return project
+  return { ...project, consignedStudents: project.consignedStudents.filter((x) => x !== sid) }
+}
+
+/** 옛 모양(excluded 안의 위탁 항목 {consigned, picks, assign}) → 배정 대상 + consignedStudents */
+function migrateConsigned(p) {
+  const old = (p.excluded || []).filter((x) => x.consigned)
+  if (!old.length) return p
+  const requests = { ...p.requests }
+  const assignment = { ...p.assignment }
+  const marks = new Set(p.consignedStudents || [])
+  const excluded = (p.excluded || []).filter((x) => !x.consigned)
+  for (const e of old) {
+    const picks = [...new Set((e.picks || []).filter((s) => s >= 0 && s < p.subjects.length))].sort((a, b) => a - b)
+    if (!picks.length) { excluded.push({ id: e.id, reason: '신청 과목 없음' }); continue }
+    requests[e.id] = picks
+    assignment[e.id] = picks.map((s) => {
+      const j = (e.picks || []).indexOf(s)
+      const k = j >= 0 ? e.assign?.[j] : null
+      return Number.isInteger(k) && k >= 0 && k < p.subjects[s].sections ? k : null
+    })
+    marks.add(e.id)
+  }
+  return { ...p, requests, assignment, excluded, consignedStudents: [...marks].sort() }
 }
 
 /**
@@ -899,16 +855,11 @@ export function neisExportRows(project) {
     for (const x of studentSchedule(project, sid)) row[cols[x.s]] = x.label
     rows.push(row)
   }
-  // 제외 학생은 과목 칸이 빈 줄, 위탁 학생은 이름만 올린 분반 기호
-  for (const ex of project.excluded || []) {
-    const row = baseRow(ex.id)
-    if (ex.consigned) for (const x of consignedSchedule(project, ex.id)) if (x.label) row[cols[x.s]] = x.label
-    rows.push(row)
-  }
+  for (const ex of project.excluded || []) rows.push(baseRow(ex.id))
   return { rows, merges: project.headerMerges || [] }
 }
 
-/** 분반별 명단. students = 수업 학생, consigned = 이름만 올린 위탁 학생(명단 맨 아래) */
+/** 분반별 명단. students = 위탁이 아닌 학생, consigned = 위탁 학생(명단 맨 아래). 분반 인원 = 둘을 더한 수 */
 export function rosterGroups(project) {
   const groups = []
   project.subjects.forEach((subj, s) => {
@@ -917,18 +868,16 @@ export function rosterGroups(project) {
     }
   })
   const byKey = new Map(groups.map((g) => [`${g.s}:${g.k}`, g]))
+  const cons = new Set(consignedIds(project))
   for (const sid of studentIds(project)) {
-    for (const x of studentSchedule(project, sid)) if (x.k !== null) byKey.get(`${x.s}:${x.k}`)?.students.push(sid)
-  }
-  for (const sid of consignedIds(project)) {
-    for (const x of consignedSchedule(project, sid)) if (x.k !== null) byKey.get(`${x.s}:${x.k}`)?.consigned.push(sid)
+    for (const x of studentSchedule(project, sid)) if (x.k !== null) byKey.get(`${x.s}:${x.k}`)?.[cons.has(sid) ? 'consigned' : 'students'].push(sid)
   }
   return groups
 }
 
-/** 인원 표시 `15` 또는 위탁이 있으면 `15(위탁 포함 16)` */
+/** 인원 표시 — n은 위탁 포함 분반 인원(계산 기준), c는 그중 위탁. `16` 또는 `16(위탁 1)` */
 export function sizeText(n, c) {
-  return c ? `${n}(위탁 포함 ${n + c})` : String(n)
+  return c ? `${n}(위탁 ${c})` : String(n)
 }
 
 /** 그룹표 요약: 그룹별 분반 목록 */
@@ -1329,6 +1278,7 @@ export function mergeProject(base, mine, latest, labelOf = (sid) => sid) {
 
   out.lockedStudents = setMerge(base.lockedStudents, mine.lockedStudents, latest.lockedStudents)
   out.manualStudents = setMerge(base.manualStudents, mine.manualStudents, latest.manualStudents)
+  out.consignedStudents = setMerge(base.consignedStudents, mine.consignedStudents, latest.consignedStudents)
 
   // 분리 규칙: 규칙 id 단위
   const byId = (arr) => new Map((arr || []).map((r) => [r.id, r]))
@@ -1607,7 +1557,7 @@ export function meetingReport(project) {
     status: {
       students: Object.keys(project.requests).length,
       excluded: (project.excluded || []).length,
-      consigned: (project.excluded || []).filter((x) => x.consigned).length,
+      consigned: consignedIds(project).length,
       subjects: project.subjects.length,
       sections: project.subjects.reduce((a, x) => a + x.sections, 0),
       groups: project.slots.join(''),

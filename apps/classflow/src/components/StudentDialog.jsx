@@ -16,7 +16,7 @@ import { studentSchedule, moveOptions, setStudentSection, toggleStudentLock, sec
  * 학생 한 명의 과목별 분반을 고치는 작은 창.
  * 그룹이 겹치는 분반은 고를 수 없고, 겹치는 과목을 비는 그룹으로 옮길 수 있으면 "맞바꿈"으로 고를 수 있다.
  */
-export default function StudentDialog({ project, sid, problem, onChange, onClose, onPrev, onNext, onAddSeparation, onConsign }) {
+export default function StudentDialog({ project, sid, problem, onChange, onClose, onPrev, onNext, onAddSeparation, onConsign, consigned = false }) {
   if (!sid) return null
   const sch = [...studentSchedule(project, sid)].sort((a, b) => (a.slot ?? 99) - (b.slot ?? 99))
   const usedSlots = new Set(sch.map((x) => x.slot).filter((t) => t !== null))
@@ -32,6 +32,7 @@ export default function StudentDialog({ project, sid, problem, onChange, onClose
         {project.names?.[sid] && <Typography fontSize={18} fontWeight={600} color="text.secondary">{project.names[sid]}</Typography>}
         {problem && <Chip size="small" color="error" label="미배정/충돌" />}
         {isManual && <Chip size="small" color="primary" variant="outlined" label="수동 변경" />}
+        {consigned && <Chip size="small" label="위탁" sx={{ bgcolor: '#ede7f6', color: '#5e35b1', fontWeight: 800 }} />}
         <Box sx={{ flex: 1 }} />
         <Button size="small" variant={isLocked ? 'contained' : 'outlined'} color="warning" startIcon={<LockIcon />}
           onClick={() => onChange(toggleStudentLock(project, sid))}>
@@ -94,10 +95,9 @@ export default function StudentDialog({ project, sid, problem, onChange, onClose
         {onNext && <Button onClick={onNext}>다음 학생 →</Button>}
         <Box sx={{ flex: 1 }} />
         {onConsign && (
-          <Button color="secondary" title="직업위탁교육 대상 — 지금 분반에 이름만 남기고 수업 인원에서는 뺍니다. 1단계에서 해제할 수 있습니다."
-            onClick={() => { if (window.confirm(`${sid}${project.names?.[sid] ? ` ${project.names[sid]}` : ''} 학생을 위탁교육 대상으로 지정할까요?
-지금 분반에 이름만 남고 수업 인원에서는 빠집니다(1단계에서 해제).`)) onConsign() }}>
-            위탁 지정
+          <Button color="secondary" variant={consigned ? 'contained' : 'text'} onClick={onConsign}
+            title="직업위탁교육 대상 표시 — 배정·분반·계산은 그대로, 인원 옆에 위탁 수를 따로 보이고 분반 명단에서는 맨 아래에 둡니다.">
+            {consigned ? '위탁 해제' : '위탁 표시'}
           </Button>
         )}
         <Button variant="contained" onClick={onClose}>닫기</Button>

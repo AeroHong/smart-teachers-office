@@ -61,7 +61,7 @@ export default function SlotGrid({ project, sizes, demand, validation, selectedS
   }, [project, validation.conflicts])
 
   const pc = useMemo(() => placementCheck(project), [project])
-  // 이름만 올린 위탁 학생 수(수업 인원·균형에는 넣지 않는다)
+  // 분반 안의 위탁 학생 수 — 분반 인원(sizes)에 이미 들어 있다. 계산은 위탁 포함 인원으로 한다
   const csizes = useMemo(() => consignedSizes(project), [project])
   const unassigned = useMemo(() => unassignedBySubject(project), [project])
   const unassignedOf = useMemo(() => Object.fromEntries(unassigned.map((u) => [u.s, u])), [unassigned])
@@ -194,7 +194,7 @@ export default function SlotGrid({ project, sizes, demand, validation, selectedS
               <Typography fontSize={12.5} fontWeight={800} color={c.fg} sx={{ lineHeight: 1.2, wordBreak: 'keep-all' }} title={subj.name}>{subj.name}</Typography>
               <Typography fontSize={11.5} color="text.secondary">
                 신청 <b style={{ color: '#1f2933' }}>{demand[s]}</b>명
-                {csizes[s].some((x) => x) && <span style={{ marginLeft: 3, color: '#5e35b1', fontWeight: 700 }} title="위탁교육 대상 — 분반에 이름만 올림">+위탁 {csizes[s].reduce((a, b) => a + b, 0)}</span>}
+                {csizes[s].some((x) => x) && <span style={{ marginLeft: 3, color: '#5e35b1', fontWeight: 700 }} title="신청 인원 중 위탁교육 대상">(위탁 {csizes[s].reduce((a, b) => a + b, 0)})</span>}
                 {subj.sections > 1 && (
                   <span style={{ marginLeft: 4, fontWeight: 700, color: spread <= 1 ? '#2e7d32' : spread <= 2 ? '#ed6c02' : '#d32f2f' }}>편차 {spread}</span>
                 )}
@@ -318,7 +318,7 @@ export default function SlotGrid({ project, sizes, demand, validation, selectedS
                     const tooSmall = project.minMode !== 'off' && minSize && subj.sections >= 2 && size < minSize
                     return (
                       <Tooltip key={k} placement="top" disableInteractive
-                        title={`${subj.name} ${sectionLabel(project, s, k)} · ${size}명${csize ? ` (위탁 포함 ${size + csize}명)` : ''} · 최대 ${maxSize}${locked ? ' · 그룹 고정' : ''} — 클릭: 선택(3단계 표에서 이 분반 학생만 보기), 더블클릭: 고정, 끌기: 그룹 이동`}>
+                        title={`${subj.name} ${sectionLabel(project, s, k)} · ${size}명${csize ? ` (위탁 ${csize}명 포함)` : ''} · 최대 ${maxSize}${locked ? ' · 그룹 고정' : ''} — 클릭: 선택(3단계 표에서 이 분반 학생만 보기), 더블클릭: 고정, 끌기: 그룹 이동`}>
                         <Box draggable={!locked}
                           onDragStart={(e) => {
                             e.dataTransfer.setData('text/plain', sk)
@@ -338,7 +338,7 @@ export default function SlotGrid({ project, sizes, demand, validation, selectedS
                             {sectionLabel(project, s, k)}{locked && <LockIcon sx={{ fontSize: 10, ml: 0.25, verticalAlign: 'baseline' }} color="warning" />}
                           </Typography>
                           <Typography fontSize={19} fontWeight={800} lineHeight={1.15} color={tooBig ? '#d32f2f' : tooSmall ? '#ed6c02' : 'text.primary'}>{size}</Typography>
-                          {csize > 0 && <Typography fontSize={10} fontWeight={700} lineHeight={1.1} color="#5e35b1">포함 {size + csize}</Typography>}
+                          {csize > 0 && <Typography fontSize={10} fontWeight={700} lineHeight={1.1} color="#5e35b1">위탁 {csize}</Typography>}
                           {conflicts > 0 && (
                             <Box sx={{ position: 'absolute', top: -5, right: -5, bgcolor: '#d32f2f', color: '#fff', borderRadius: 8, px: 0.5, fontSize: 10, fontWeight: 700 }}>{conflicts}</Box>
                           )}
