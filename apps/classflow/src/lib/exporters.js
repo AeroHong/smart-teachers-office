@@ -170,7 +170,7 @@ export async function exportMeeting(project) {
   ws.addRow([`${r.title}`]).font = { bold: true, size: 14 }
   ws.addRow([`${r.term} · ${r.date} 기준`]).font = { color: { argb: 'FF5B6B7C' } }
   ws.addRow([[
-    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 포함)` : ''}`, `분반 ${st.sections}개 · 그룹 ${st.groups}`,
+    `학생 ${st.students}명${st.consigned ? ` (위탁 ${st.consigned}명 포함)` : ''}`, st.consigned && '분반 인원은 위탁 포함(괄호 = 그중 위탁)', `분반 ${st.sections}개 · 그룹 ${st.groups}`,
     `분반 최대 ${st.maxSize ?? '-'}명(${MODE[st.maxMode] || '-'})${st.minSize ? ` · 최소 ${st.minSize}명` : ''}`,
     r.showFree && `공강 ${st.totalFree}개${st.freeMax !== null ? ` · 그룹당 최대 ${st.freeMax}명` : ''}`,
     `미배정 ${st.unassigned}명`, st.conflicts && `충돌 ${st.conflicts}명`, `분반 편차 최대 ${st.worstSpread}명`,
@@ -207,7 +207,7 @@ export async function exportMeeting(project) {
     cells: g.cells,
   })), ...(r.unplaced ? [{ head: '그룹 미정', cells: r.unplaced }] : [])]
   for (const b of body) {
-    const row = ws.addRow([b.head, ...b.cells.map((items) => items.map((x) => `${x.label} ${x.size}명`).join('\n'))])
+    const row = ws.addRow([b.head, ...b.cells.map((items) => items.map((x) => `${x.label} ${sizeText(x.size, x.csize)}명`).join('\n'))])
     row.height = Math.max(40, 14 * Math.max(3, ...b.cells.map((x) => x.length)))
     row.getCell(1).font = { bold: true }
     row.getCell(1).fill = fillOf('#f3f6f9')
@@ -242,7 +242,7 @@ export async function exportMeeting(project) {
   gh.font = { bold: true }
   gh.eachCell((c) => { c.fill = headFill; c.border = border })
   for (const g of r.groups) {
-    const list = g.cells.flatMap((items, i) => items.map((x) => `${r.cols[i].name} ${x.label} ${x.size}`)).join(', ')
+    const list = g.cells.flatMap((items, i) => items.map((x) => `${r.cols[i].name} ${x.label} ${sizeText(x.size, x.csize)}`)).join(', ')
     const row = gs.addRow([g.letter, g.sections, g.students, g.sections ? `${g.min}~${g.max}` : '', ...(r.showFree ? [g.free] : []), list])
     row.eachCell({ includeEmpty: true }, (cell) => { cell.border = border; cell.alignment = { wrapText: true, vertical: 'top' } })
   }
